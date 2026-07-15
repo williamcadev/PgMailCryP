@@ -10,8 +10,6 @@ export const load = async ({ locals }) => {
       id: schema.organization.id,
       name: schema.organization.name,
       domain: schema.organization.domain,
-      dkimStatus: schema.organization.dkimStatus,
-      sendingStatus: schema.organization.sendingStatus,
       membershipRole: schema.member.role,
     })
     .from(schema.organization)
