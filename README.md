@@ -63,6 +63,16 @@ contrats de stockage/transport sont détaillés dans [la documentation technique
 
 ## Installation groupée : PgMailCryP + Stalwart
 
+Le parcours retenu pour la première version fonctionnelle garde Stalwart et les
+données sur le serveur de l'installation. L'envoi est chiffré OpenPGP sur
+l'appareil, les clés privées restent sur les appareils, et le webmail doit être
+accessible uniquement par VPN. Si le fournisseur Internet filtre le SMTP, un
+tunnel WireGuard vers une IP publique autorisant le port 25 transportera les
+connexions ; TLS SMTP devra se terminer sur Stalwart, pas sur une passerelle
+courriel externe. Cloudflare peut fournir le DNS, sans transporter les
+courriels ni servir de proxy pour le webmail. Ce parcours reste en cours
+d'intégration ; les tests locaux ne constituent pas une mise en service Internet.
+
 **Stalwart doit être installé avec le serveur PgMailCryP et préconfiguré pour
 communiquer avec lui.** Le pont SMTP fait partie de cet ensemble ; son raccordement
 ne doit pas être une étape laissée à deviner après l’installation.

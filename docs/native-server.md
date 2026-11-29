@@ -5,6 +5,56 @@ SQLite et Stalwart. Cloudflare et Wrangler ne sont pas nécessaires à ce
 parcours. Le backend Cloudflare reste disponible pour les déploiements Doota
 existants ; il n’est pas automatiquement converti.
 
+## Contrat de la première version fonctionnelle
+
+- Composition, signature et chiffrement OpenPGP avant l'envoi sur l'appareil,
+  y compris l'objet, les pièces jointes, les brouillons et la copie envoyée.
+- Clés privées uniquement sur les appareils, export de secours chiffré et
+  comparaison indépendante des empreintes des contacts.
+- Stalwart et stockage final sur le serveur de l'installation. En présence
+  d'un filtrage SMTP du fournisseur Internet, point d'accès réseau externe par
+  WireGuard, avec IP publique, port 25 entrant/sortant et PTR vérifiés. Ce point
+  d'accès ne doit pas terminer TLS SMTP ni devenir un serveur de boîtes mail.
+- Webmail uniquement par VPN ; aucun proxy web ou transport de courriels
+  Cloudflare. DNS Cloudflare possible. Journaux minimaux sans contenu de mail
+  ni secrets, contenus distants bloqués par défaut.
+- Installation et configuration des composants automatisées, suivies de tests
+  de livraison Internet, refus du relais, indisponibilité, reprise, restauration
+  et déchiffrement réel sur l'appareil. Ces critères restent à terminer.
+
+Les clés TLS, DKIM et WireGuard nécessaires aux serveurs sont distinctes des
+clés privées OpenPGP. Ce contrat ne promet pas l'invisibilité des métadonnées
+SMTP ni la confidentialité rétroactive d'un courriel reçu sans OpenPGP.
+
+## Préparation de l'accès VPN
+
+L'installateur natif accepte `--vpn-cidrs '10.253.25.0/24,fd42:1234::/64'`
+avec HTTPS activé (plages d'exemple à remplacer par les adresses réelles des
+pairs WireGuard). Cette option enregistre une politique `webAccess` privée
+conservée lors des réinstallations et restaurations. Une liste vide (`--vpn-cidrs
+''`) bloque tout accès web. Les plages publiques, loopback ou trop larges sont
+refusées ; HTTPS reste obligatoire.
+
+Le serveur contrôle l'adresse réseau du socket avant d'exécuter SvelteKit,
+y compris pour la connexion, la configuration initiale et les API. Les
+en-têtes de proxy ne peuvent pas autoriser une connexion. Le loopback n'est
+pas une exception pour le webmail. Seuls les sondages `/healthz` et les deux
+POST SMTP internes sur HTTP loopback restent accessibles ; les POST conservent
+leur authentification applicative obligatoire.
+
+Cette option **ne crée pas encore WireGuard** et ne publie aucun port. La
+publication limitée à l'interface VPN, le routage qui conserve l'adresse du
+pair et le pare-feu doivent être configurés ensemble par le futur parcours
+réseau. Autoriser une plage privée ne prouve pas à lui seul l'identité VPN :
+aucun réseau non fiable ni proxy ne doit pouvoir emprunter cette plage. Ne pas
+activer ce contrôle sur l'instance principale avant d'avoir vérifié le tunnel
+et un accès administrateur de secours.
+
+Validation du contrôle réseau : les tests HTTPS sur une adresse privée réelle
+sur le serveur de test acceptent le socket autorisé et refusent le loopback
+avec des en-têtes falsifiés. Ce test utilise un gestionnaire factice ; il ne
+valide pas encore un tunnel WireGuard ni l'accès VPN au webmail déployé.
+
 ## Persistance
 
 Le dossier d’état contient `native/mail.sqlite`, ses fichiers WAL et les objets

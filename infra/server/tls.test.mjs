@@ -82,6 +82,54 @@ test('HTTPS installer preserves its certificate and origin; only TLS is publishe
   await assert.rejects(renderLocalInstall({ output: join(root, 'legacy'), domain: 'example.test', runtime: 'wrangler', https: true }), /native runtime/);
 });
 
+test('VPN HTTPS denies non-peer sockets, including loopback proxies; private ingress and health survive', async () => {
+  let calls = 0;
+  const listeners = createListeners((req, res) => { calls++; res.end('handler'); }, {
+    tls, trustLoopbackProxy: true, webAccess: { mode: 'vpn-only', cidrs: ['10.253.25.0/24'] },
+  });
+  try {
+    for (const server of listeners.all) await new Promise((accept) => server.listen(0, '127.0.0.1', accept));
+    const secure = { hostname: '127.0.0.1', port: listeners.https.address().port, servername: 'localhost', ca: cert, agent: false };
+    for (const path of ['/login', '/setup?token=test', '/api/auth/get-session', '/ingress/stalwart']) {
+      const response = await request(httpsGet, { ...secure, path, headers: { 'x-forwarded-for': '10.253.25.2', 'forwarded': 'for=10.253.25.2;proto=https' } });
+      assert.equal(response.status, 403); assert.equal(response.headers['cache-control'], 'no-store');
+    }
+    assert.equal(calls, 0);
+    const internal = { hostname: '127.0.0.1', port: listeners.http.address().port, agent: false };
+    assert.equal((await request(httpGet, { ...internal, path: '/healthz' })).status, 200);
+    for (const path of ['/ingress/stalwart', '/ingress/stalwart/recipient']) assert.equal((await request(httpGet, { ...internal, method: 'POST', path })).status, 200);
+    assert.equal(calls, 2);
+    assert.equal((await request(httpGet, { ...internal, path: '/login' })).status, 426);
+  } finally { await Promise.all(listeners.all.map((server) => new Promise((accept) => { server.close(accept); server.closeIdleConnections(); }))); }
+});
+
+test('installer retains VPN restrictions across reruns and rejects unsafe changes before writes', async () => {
+  const output = join(root, 'vpn');
+  const webAccess = { mode: 'vpn-only', cidrs: ['10.253.25.0/24'] };
+  const first = await renderLocalInstall({ output, domain: 'example.test', https: true, webAccess });
+  assert.deepEqual(first.webAccess, webAccess);
+  assert.deepEqual((await renderLocalInstall({ output, domain: 'example.test' })).webAccess, webAccess);
+  const original = await readFile(join(output, 'installation.json'));
+  await assert.rejects(renderLocalInstall({ output, domain: 'example.test', webAccess: { mode: 'vpn-only', cidrs: ['0.0.0.0/0'] } }), /VPN/);
+  assert.deepEqual(await readFile(join(output, 'installation.json')), original);
+  await assert.rejects(renderLocalInstall({ output: join(root, 'vpn-http'), domain: 'example.test', webAccess }), /HTTPS/);
+});
+
+// Run in a disposable Docker namespace with a private address actually assigned
+// to its interface. No forwarding headers or fake request objects are involved.
+test('VPN peer reaches HTTPS over a real private socket', { skip: !process.env.PGMAILCRYP_TEST_PEER_IP }, async () => {
+  const peer = process.env.PGMAILCRYP_TEST_PEER_IP;
+  const listeners = createListeners((req, res) => res.end('private webmail'), { tls, webAccess: { mode: 'vpn-only', cidrs: [`${peer}/32`] } });
+  try {
+    await new Promise((accept) => listeners.https.listen(0, '0.0.0.0', accept));
+    const options = { hostname: peer, localAddress: peer, port: listeners.https.address().port, servername: 'localhost', ca: cert, path: '/login', agent: false };
+    const accepted = await request(httpsGet, options);
+    assert.equal(accepted.status, 200); assert.equal(accepted.body, 'private webmail');
+    const rejected = await request(httpsGet, { ...options, hostname: '127.0.0.1', localAddress: '127.0.0.1', headers: { 'x-forwarded-for': peer } });
+    assert.equal(rejected.status, 403);
+  } finally { await new Promise((accept) => { listeners.https.close(accept); listeners.https.closeIdleConnections(); }); }
+});
+
 test('provided certificates require the installation hostname and retain their mode on rerun', async () => {
   const certFile = join(root, 'provided.crt'), keyFile = join(root, 'provided.key');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2', '-subj', '/CN=mail.example.test', '-addext', 'subjectAltName=DNS:mail.example.test', '-keyout', keyFile, '-out', certFile], { stdio: 'ignore' });

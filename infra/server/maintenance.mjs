@@ -75,7 +75,7 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     await mkdir(state, { mode: 0o700 }); published = true;
     await cp(join(snapshot, 'state'), state, { recursive: true, force: false, errorOnExist: true });
     await rm(join(state, 'installation.json'));
-    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
+    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
     await rm(join(state, 'setup-url.txt'), { force: true });
     if (installation.project === metadata.installation.project) throw new Error('Restore must use a distinct installation directory');
     await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);

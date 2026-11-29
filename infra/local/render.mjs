@@ -4,8 +4,9 @@ import { resolve, join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { prepareTls } from '../server/tls.mjs';
+import { webAccessPolicy } from '../../apps/server/src/web-access.mjs';
 
-export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false }) {
+export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess }) {
   domain = String(domain ?? '').trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(domain) || domain.includes('..')) throw new Error('Provide this installation’s domain with --domain');
   if (!Number.isInteger(port) || port < 1024 || port > 65513) throw new Error('Invalid application port');
@@ -32,6 +33,9 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   if (mode === 'provided' && url.hostname !== domain && !url.hostname.endsWith(`.${domain}`)) throw new Error('HTTPS hostname must belong to this installation domain');
   if (previous && origin !== previous.origin) throw new Error('Changing the origin requires a separate installation and device-key export');
   if (renewLocalTls && mode !== 'local') throw new Error('Renewal requires local HTTPS test mode');
+  if (webAccess === undefined) webAccess = previous?.webAccess;
+  if (webAccess && runtime !== 'node') throw new Error('VPN web access requires the native runtime');
+  webAccessPolicy(webAccess, Boolean(mode));
   const tls = await prepareTls({ directory, mode, origin, certFile, keyFile, renew: renewLocalTls });
   async function privateFile(name, value) { const path = join(directory, name); await writeFile(path, value, { mode: 0o600 }); await chmod(path, 0o600); }
   let secrets;
@@ -85,12 +89,12 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     volumes: { 'stalwart-config': {}, 'stalwart-data': {} },
   };
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, ...(tls ? { tls } : {}) };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => { if (value.startsWith('--')) pairs.push([value.slice(2), all[i + 1]]); return pairs; }, []));
   if (!args.domain || !args.output) throw new Error('Usage: node infra/local/render.mjs --domain YOUR_DOMAIN --output STATE_DIRECTORY [--port 18787]');
-  console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime, https: Object.hasOwn(args, 'https'), origin: args.origin, certFile: args['tls-cert'], keyFile: args['tls-key'], renewLocalTls: Object.hasOwn(args, 'renew-local-tls') })));
+  console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime, https: Object.hasOwn(args, 'https'), origin: args.origin, certFile: args['tls-cert'], keyFile: args['tls-key'], renewLocalTls: Object.hasOwn(args, 'renew-local-tls'), webAccess: Object.hasOwn(args, 'vpn-cidrs') ? { mode: 'vpn-only', cidrs: args['vpn-cidrs'].split(',').filter(Boolean) } : undefined })));
 }

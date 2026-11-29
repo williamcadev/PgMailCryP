@@ -12,7 +12,7 @@ const value = (name) => { const index = flags.indexOf(name); return index < 0 ? 
 if (!value('--domain')) throw new Error('Usage: node infra/local/install.mjs --domain YOUR_DOMAIN [--state DIRECTORY] [--port 18787]');
 const state = resolve(value('--state') ?? '.pgmailcryp-local');
 const previous = await readFile(join(state, 'installation.json'), 'utf8').then(JSON.parse).catch((error) => { if (error.code === 'ENOENT') return undefined; throw error; });
-const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), renewLocalTls: flags.includes('--renew-local-tls') });
+const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), renewLocalTls: flags.includes('--renew-local-tls'), webAccess: flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
 const base = ['compose', '-f', join(state, 'compose.json')];
 async function docker(args, extra = []) {
   await new Promise((accept, reject) => {
