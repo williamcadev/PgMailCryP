@@ -4,6 +4,8 @@ import { access, readFile, writeFile, unlink, chmod } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { backup } from '../server/maintenance.mjs';
+import { validateSmtpTunnel } from '../server/smtp-tunnel.mjs';
 import { renderLocalInstall } from './render.mjs';
 import { bootstrapStalwart, configureStalwart, stalwartClient } from './stalwart-config.mjs';
 
@@ -12,7 +14,13 @@ const value = (name) => { const index = flags.indexOf(name); return index < 0 ? 
 if (!value('--domain')) throw new Error('Usage: node infra/local/install.mjs --domain YOUR_DOMAIN [--state DIRECTORY] [--port 18787]');
 const state = resolve(value('--state') ?? '.pgmailcryp-local');
 const previous = await readFile(join(state, 'installation.json'), 'utf8').then(JSON.parse).catch((error) => { if (error.code === 'ENOENT') return undefined; throw error; });
-const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), renewLocalTls: flags.includes('--renew-local-tls'), webAccess: flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
+const smtpTunnel = value('--smtp-tunnel-profile') ? validateSmtpTunnel(JSON.parse(await readFile(value('--smtp-tunnel-profile'), 'utf8'))) : previous?.smtpTunnel;
+const networkChanged = JSON.stringify(previous?.smtpTunnel) !== JSON.stringify(smtpTunnel);
+if (previous && networkChanged) {
+  if (!value('--backup-output') || !value('--recovery-key')) throw new Error('Changing the SMTP network requires --backup-output and --recovery-key before configuration changes');
+  await backup({ state, output: value('--backup-output'), keyFile: value('--recovery-key') });
+}
+const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), smtpTunnel, renewLocalTls: flags.includes('--renew-local-tls'), webAccess: flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
 const base = ['compose', '-f', join(state, 'compose.json')];
 async function docker(args, extra = []) {
   await new Promise((accept, reject) => {
@@ -40,7 +48,10 @@ const credentialFile = join(state, 'stalwart-admin.json');
 let initialized = false;
 try { await access(credentialFile); initialized = true; } catch { /* first install */ }
 console.log(`Preparing isolated PgMailCryP + Stalwart for ${installation.domain}; no DNS changes or external mail.`);
-if (!flags.includes('--skip-build')) await docker(['build', 'app']);
+if (!flags.includes('--skip-build')) await docker(['build', 'app', ...(installation.smtpTunnel ? ['tunnel'] : [])]);
+// Every namespace-sharing container must be recreated with the anchor; do not
+// leave a dependent process attached to the old network namespace.
+if (previous && networkChanged) await docker(['down']);
 await docker(['up', '-d', 'app', 'bridge']);
 if (previous?.tls && previous.tls.fingerprint !== installation.tls?.fingerprint) await docker(['restart', 'app']);
 if (!initialized) {

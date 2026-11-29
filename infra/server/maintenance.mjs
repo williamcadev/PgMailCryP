@@ -31,9 +31,11 @@ export async function backup({ state, output, keyFile }) {
   try {
     await writeFile(join(lock, 'operation.json'), JSON.stringify({ operation: 'backup', pid: process.pid, started: new Date().toISOString() }), { mode: 0o600 });
     const services = JSON.parse('[' + (await docker(state, ['ps', '--format', 'json'], true)).split('\n').filter(Boolean).join(',') + ']');
-    for (const name of ['app', 'bridge', 'stalwart']) if (!services.some((item) => item.Service === name && item.State === 'running')) throw new Error('Backup requires app, bridge and Stalwart running; restore their normal state first');
+    for (const name of ['app', 'bridge', 'stalwart', ...(installation.smtpTunnel ? ['tunnel'] : [])]) if (!services.some((item) => item.Service === name && item.State === 'running')) throw new Error('Backup requires app, bridge and Stalwart running; restore their normal state first');
     const appId = await docker(state, ['ps', '-q', 'app'], true);
     const appImage = await run('docker', ['inspect', '--format', '{{.Image}}', appId], true);
+    const tunnelId = installation.smtpTunnel ? await docker(state, ['ps', '-q', 'tunnel'], true) : undefined;
+    const tunnelImage = tunnelId ? await run('docker', ['inspect', '--format', '{{.Image}}', tunnelId], true) : undefined;
     stage = await mkdtemp(join(dirname(output), '.pgmailcryp-snapshot-'));
     // Stop SMTP acceptance first, then the bridge, then the application. Services
     // already stopped by a partial failure are always restarted in finally.
@@ -43,7 +45,7 @@ export async function backup({ state, output, keyFile }) {
     await docker(state, ['cp', 'stalwart:/etc/stalwart', join(stage, 'stalwart-config')]);
     await docker(state, ['cp', 'stalwart:/var/lib/stalwart', join(stage, 'stalwart-data')]);
     const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
-    await writeFile(join(stage, 'snapshot.json'), JSON.stringify({ version: 1, created: new Date().toISOString(), installation, appImage, versions }), { mode: 0o600 });
+    await writeFile(join(stage, 'snapshot.json'), JSON.stringify({ version: 1, created: new Date().toISOString(), installation, appImage, ...(tunnelImage ? { tunnelImage } : {}), versions }), { mode: 0o600 });
     // Release the outage before the potentially lengthy encryption step. The
     // copied snapshot is now independent of all live writers.
     await docker(state, ['start', 'app', 'bridge', 'stalwart']); stopped.length = 0;
@@ -67,19 +69,22 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     const snapshot = join(stage, 'snapshot');
     const metadata = JSON.parse(await readFile(join(snapshot, 'snapshot.json'), 'utf8'));
     if (metadata.version !== 1 || metadata.installation?.runtime !== 'node' || !/^sha256:[a-f0-9]{64}$/.test(metadata.appImage)) throw new Error('Unsupported installation snapshot');
+    if (metadata.installation.smtpTunnel && !/^sha256:[a-f0-9]{64}$/.test(metadata.tunnelImage ?? '')) throw new Error('Snapshot is missing its exact SMTP tunnel image');
     const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
     if (JSON.stringify(metadata.versions) !== JSON.stringify(versions)) throw new Error('Restore using the source version of PgMailCryP before upgrading');
     // Preserve the exact application image for this first restore. Cross-host
     // recovery requires docker save/load until release images are published.
     await run('docker', ['image', 'inspect', metadata.appImage], true);
+    if (metadata.installation.smtpTunnel) await run('docker', ['image', 'inspect', metadata.tunnelImage], true);
     await mkdir(state, { mode: 0o700 }); published = true;
     await cp(join(snapshot, 'state'), state, { recursive: true, force: false, errorOnExist: true });
     await rm(join(state, 'installation.json'));
-    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
+    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, smtpTunnel: metadata.installation.smtpTunnel, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
     await rm(join(state, 'setup-url.txt'), { force: true });
     if (installation.project === metadata.installation.project) throw new Error('Restore must use a distinct installation directory');
     await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);
-    await docker(state, ['create', 'network', 'app', 'bridge', 'stalwart']);
+    if (installation.smtpTunnel) await run('docker', ['tag', metadata.tunnelImage, `${installation.project}:smtp-tunnel`]);
+    await docker(state, ['create', 'network', ...(installation.smtpTunnel ? ['tunnel'] : []), 'app', 'bridge', 'stalwart']);
     // Empty new volumes only: no existing installation or volume is replaced.
     await docker(state, ['cp', `${join(snapshot, 'stalwart-config')}/.`, 'stalwart:/etc/stalwart']);
     await docker(state, ['cp', `${join(snapshot, 'stalwart-data')}/.`, 'stalwart:/var/lib/stalwart']);

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { mkdir, readFile, writeFile, chmod, access } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, chmod, access, lstat, rename } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { prepareTls } from '../server/tls.mjs';
+import { validateSmtpTunnel } from '../server/smtp-tunnel.mjs';
 import { webAccessPolicy } from '../../apps/server/src/web-access.mjs';
 
-export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess }) {
+export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel }) {
   domain = String(domain ?? '').trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(domain) || domain.includes('..')) throw new Error('Provide this installation’s domain with --domain');
   if (!Number.isInteger(port) || port < 1024 || port > 65513) throw new Error('Invalid application port');
@@ -36,6 +37,13 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   if (webAccess === undefined) webAccess = previous?.webAccess;
   if (webAccess && runtime !== 'node') throw new Error('VPN web access requires the native runtime');
   webAccessPolicy(webAccess, Boolean(mode));
+  if (smtpTunnel === undefined) smtpTunnel = previous?.smtpTunnel;
+  if (smtpTunnel !== undefined) {
+    smtpTunnel = validateSmtpTunnel(smtpTunnel);
+    if (smtpTunnel.role !== 'origin' || runtime !== 'node' || !mode) throw new Error('SMTP sidecar requires an origin profile, native runtime and HTTPS');
+    const keyInfo = await lstat(join(directory, 'network', 'smtp.key'));
+    if (!keyInfo.isFile() || keyInfo.mode & 0o077) throw new Error('Prepare a private SMTP WireGuard key before enabling the sidecar');
+  }
   const tls = await prepareTls({ directory, mode, origin, certFile, keyFile, renew: renewLocalTls });
   async function privateFile(name, value) { const path = join(directory, name); await writeFile(path, value, { mode: 0o600 }); await chmod(path, 0o600); }
   let secrets;
@@ -71,6 +79,12 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   await privateFile('bridge.env', Object.entries(bridge).map(([key, value]) => `${key}=${value}`).join('\n') + '\n');
   await privateFile('smtp-password', secrets.SMTP_RELAY_PASSWORD);
   await privateFile('ingress-password', secrets.BRIDGE_SMTP_PASSWORD);
+  if (smtpTunnel) {
+    const folder = join(directory, 'network');
+    const temporary = join(folder, `.smtp-profile-${randomBytes(8).toString('hex')}`);
+    await writeFile(temporary, JSON.stringify(smtpTunnel, null, 2), { flag: 'wx', mode: 0o600 });
+    await rename(temporary, join(folder, 'smtp-tunnel.json'));
+  }
   const versions = JSON.parse(await readFile(new URL('./versions.json', import.meta.url), 'utf8'));
   const source = fileURLToPath(new URL('../..', import.meta.url));
   const compose = {
@@ -88,13 +102,26 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     },
     volumes: { 'stalwart-config': {}, 'stalwart-data': {} },
   };
+  if (smtpTunnel) {
+    compose.services.network.sysctls = { 'net.ipv4.conf.all.rp_filter': '0', 'net.ipv4.conf.default.rp_filter': '0' };
+    compose.services.tunnel = {
+      build: { context: source, dockerfile: 'infra/server/smtp-tunnel.Dockerfile' }, image: `${project}:smtp-tunnel`,
+      network_mode: 'service:network', depends_on: ['network'], restart: 'unless-stopped', init: true,
+      cap_drop: ['ALL'], cap_add: ['NET_ADMIN', 'DAC_OVERRIDE'], security_opt: ['no-new-privileges:true'],
+      read_only: true, mem_limit: '128m', cpus: 0.25,
+      volumes: [`${join(directory, 'network')}:/private:ro`],
+      tmpfs: ['/run:rw,noexec,nosuid,size=1m,mode=755', '/tmp:rw,noexec,nosuid,size=1m,mode=1777'],
+      healthcheck: { test: ['CMD', 'node', 'infra/server/smtp-tunnel-daemon.mjs', 'health', '--profile', '/private/smtp-tunnel.json'], interval: '10s', timeout: '5s', retries: 3, start_period: '10s' },
+    };
+    for (const name of ['app', 'bridge', 'stalwart']) compose.services[name].depends_on = { network: { condition: 'service_started' }, tunnel: { condition: 'service_healthy' }, ...(name === 'app' ? {} : { app: { condition: 'service_started' } }) };
+  }
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => { if (value.startsWith('--')) pairs.push([value.slice(2), all[i + 1]]); return pairs; }, []));
   if (!args.domain || !args.output) throw new Error('Usage: node infra/local/render.mjs --domain YOUR_DOMAIN --output STATE_DIRECTORY [--port 18787]');
-  console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime, https: Object.hasOwn(args, 'https'), origin: args.origin, certFile: args['tls-cert'], keyFile: args['tls-key'], renewLocalTls: Object.hasOwn(args, 'renew-local-tls'), webAccess: Object.hasOwn(args, 'vpn-cidrs') ? { mode: 'vpn-only', cidrs: args['vpn-cidrs'].split(',').filter(Boolean) } : undefined })));
+  console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime, https: Object.hasOwn(args, 'https'), origin: args.origin, certFile: args['tls-cert'], keyFile: args['tls-key'], renewLocalTls: Object.hasOwn(args, 'renew-local-tls'), smtpTunnel: args['smtp-tunnel-profile'] ? JSON.parse(await readFile(args['smtp-tunnel-profile'], 'utf8')) : undefined, webAccess: Object.hasOwn(args, 'vpn-cidrs') ? { mode: 'vpn-only', cidrs: args['vpn-cidrs'].split(',').filter(Boolean) } : undefined })));
 }

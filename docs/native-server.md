@@ -75,6 +75,32 @@ clés étrangères et empreinte de leur historique. Un changement d’une migrat
 déjà appliquée arrête le démarrage. L’installateur refuse de changer le runtime
 d’un ancien pilote sans conversion explicite et vérifiée.
 
+## Tunnel SMTP persistant
+
+L'installateur accepte `--smtp-tunnel-profile CHEMIN_PRIVE` pour un profil
+d'origine validé par `infra/server/smtp-tunnel.mjs`. Préparer sa clé WireGuard
+dans `STATE/network/smtp.key`, fichier ordinaire privé (0600), généré sur le
+serveur d'installation. Le profil et les clés restent hors de Git.
+
+Le conteneur `tunnel` partage uniquement l'espace réseau de l'installation.
+Il configure WireGuard, les routes SMTP et le pare-feu avant le démarrage de
+l'application, du pont et de Stalwart. Son contrôle de santé vérifie les règles
+réelles du noyau ; une interface perdue ou des règles modifiées déclenchent une
+réparation. Son arrêt conserve les filtres et la route de secours inaccessible.
+Ce contrôle ne prouve pas que le VPS ou Internet est joignable.
+
+Sur une installation existante, changer ce profil exige `--backup-output` et
+`--recovery-key`. La sauvegarde précède la configuration et tous les conteneurs
+partageant le réseau sont recréés ensemble, sans suppression des volumes.
+La sauvegarde inclut l'identité WireGuard et l'identifiant immuable de l'image
+du tunnel. Conserver cette image avec celle de l'application pour restaurer
+ailleurs. Une restauration reste arrêtée : ne jamais démarrer simultanément
+deux installations portant la même identité WireGuard face au même pair.
+
+Cette étape ne crée pas le VPN d'accès web, ne publie pas de DNS et n'ouvre pas
+le port SMTP de Stalwart. L'installation demeure en mode de test isolé jusqu'à
+la validation du parcours Internet complet.
+
 ## Limites actuelles
 
 - Installation isolée : HTTP ou HTTPS sur une adresse locale, aucun SMTP public ni DNS

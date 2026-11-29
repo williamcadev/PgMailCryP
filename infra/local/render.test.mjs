@@ -52,3 +52,36 @@ test('fresh installs select native SQLite; existing pilot state cannot switch ru
     assert.equal(JSON.parse(await readFile(path, 'utf8')).runtime, 'wrangler');
   } finally { await rm(output, { recursive: true, force: true }); }
 });
+
+test('SMTP sidecar preserves namespace isolation and survives a configuration rerun', async () => {
+  const output = await mkdtemp(join(tmpdir(), 'pgmailcryp-smtp-sidecar-'));
+  try {
+    const smtpTunnel = { version: 1, role: 'origin', publicIPv4: '203.0.113.2', edgeAddress: '10.253.25.1', originAddress: '10.253.25.2', port: 51820, peerPublicKey: Buffer.alloc(32, 1).toString('base64') };
+    const first = await renderLocalInstall({ output, domain: 'example.test', https: true });
+    const original = await readFile(join(output, 'installation.json'));
+    await assert.rejects(renderLocalInstall({ output, domain: 'example.test', smtpTunnel }), /ENOENT/);
+    assert.deepEqual(await readFile(join(output, 'installation.json')), original);
+    const { mkdir, chmod } = await import('node:fs/promises');
+    await mkdir(join(output, 'network'), { mode: 0o700 });
+    const key = join(output, 'network', 'smtp.key');
+    await writeFile(key, Buffer.alloc(32, 2).toString('base64'), { mode: 0o600 });
+    await chmod(key, 0o644);
+    await assert.rejects(renderLocalInstall({ output, domain: 'example.test', smtpTunnel }), /private/);
+    await chmod(key, 0o600);
+    await assert.rejects(renderLocalInstall({ output, domain: 'example.test', smtpTunnel: { ...smtpTunnel, role: 'edge', publicInterface: 'ens3' } }), /origin profile/);
+    const enabled = await renderLocalInstall({ output, domain: 'example.test', smtpTunnel });
+    const again = await renderLocalInstall({ output, domain: 'example.test' });
+    assert.deepEqual(again.smtpTunnel, enabled.smtpTunnel);
+    assert.equal(again.origin, first.origin);
+    const compose = JSON.parse(await readFile(join(output, 'compose.json')));
+    assert.ok(compose.services.network.ports.every((port) => port.startsWith('127.0.0.1:')));
+    assert.equal(compose.services.network.sysctls['net.ipv4.conf.all.rp_filter'], '0');
+    assert.equal(compose.services.tunnel.network_mode, 'service:network');
+    assert.equal(compose.services.tunnel.read_only, true);
+    assert.deepEqual(compose.services.tunnel.cap_drop, ['ALL']);
+    assert.ok(compose.services.tunnel.volumes.every((volume) => volume.endsWith(':/private:ro')));
+    for (const name of ['app', 'bridge', 'stalwart']) assert.equal(compose.services[name].depends_on.tunnel.condition, 'service_healthy');
+    assert.deepEqual(JSON.parse(await readFile(join(output, 'network', 'smtp-tunnel.json'))), again.smtpTunnel);
+    assert.equal((await stat(join(output, 'network', 'smtp-tunnel.json'))).mode & 0o777, 0o600);
+  } finally { await rm(output, { recursive: true, force: true }); }
+});

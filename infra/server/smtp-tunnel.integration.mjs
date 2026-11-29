@@ -14,6 +14,7 @@ const source = fileURLToPath(new URL('../..', import.meta.url));
 const fixture = await mkdtemp(join(tmpdir(), 'pgmailcryp-tunnel-'));
 const tag = `pgmailcryp-tunnel-${process.pid}`, network = `${tag}-net`;
 const containers = ['edge', 'origin', 'outside'].map((role) => `${tag}-${role}`);
+const daemonImage = process.env.PGMAILCRYP_TUNNEL_TEST_DAEMON_IMAGE;
 const image = process.env.PGMAILCRYP_TUNNEL_TEST_IMAGE ?? 'pgmailcryp-smtp-tunnel-validation';
 const node = (role, args) => docker(['exec', `${tag}-${role}`, 'node', ...args]);
 const code = (role, script) => node(role, ['--input-type=module', '-e', script]);
@@ -25,7 +26,7 @@ try {
   await docker(['network', 'create', '--internal', '--subnet', subnet, '--label', 'org.pgmailcryp.disposable=smtp-tunnel', network]); createdNetwork = true;
   await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2', '-subj', '/CN=smtp.example.test', '-addext', 'subjectAltName=DNS:smtp.example.test', '-keyout', join(fixture, 'server.key'), '-out', join(fixture, 'server.crt')]);
   for (const [i, role] of ['edge', 'origin', 'outside'].entries()) {
-    await docker(['run', '-d', '--name', `${tag}-${role}`, '--label', 'org.pgmailcryp.disposable=smtp-tunnel', '--network', network, '--ip', `203.0.113.${i + 2}`, '--cap-add', 'NET_ADMIN', '--sysctl', 'net.ipv4.conf.all.rp_filter=0', '--sysctl', 'net.ipv4.conf.default.rp_filter=0', '--sysctl', `net.ipv4.ip_forward=${role === 'edge' ? 1 : 0}`, '--mount', `type=bind,source=${source},target=/source,readonly`, '--mount', `type=bind,source=${fixture},target=/fixture,readonly`, image, 'node', '-e', 'setInterval(() => {}, 3600000)']);
+    await docker(['run', '-d', '--name', `${tag}-${role}`, '--label', 'org.pgmailcryp.disposable=smtp-tunnel', '--network', network, '--ip', `203.0.113.${i + 2}`, '--cap-add', 'NET_ADMIN', ...(role === 'origin' && daemonImage ? ['--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--read-only', '--security-opt', 'no-new-privileges:true', '--tmpfs', '/run:rw,noexec,nosuid,size=1m,mode=755', '--tmpfs', '/tmp:rw,noexec,nosuid,size=1m,mode=1777'] : []), '--sysctl', 'net.ipv4.conf.all.rp_filter=0', '--sysctl', 'net.ipv4.conf.default.rp_filter=0', '--sysctl', `net.ipv4.ip_forward=${role === 'edge' ? 1 : 0}`, '--mount', `type=bind,source=${source},target=/source,readonly`, '--mount', `type=bind,source=${fixture},target=/fixture,readonly`, role === 'origin' && daemonImage ? daemonImage : image, 'node', '-e', 'setInterval(() => {}, 3600000)']);
   }
   const keys = {};
   for (const role of ['edge', 'origin']) keys[role] = await node(role, ['/source/infra/server/smtp-tunnel.mjs', 'keygen', '--key-file', '/tmp/smtp.key']);
@@ -57,6 +58,32 @@ try {
   await up('origin');
   assert.equal((await probe('origin', '203.0.113.4')).source, '203.0.113.2', 'mail path recovers after tunnel recreation');
   assert.equal((await probe('outside', '203.0.113.2')).source, '203.0.113.4');
+  if (daemonImage) {
+    const healthArgs = ['/source/infra/server/smtp-tunnel-daemon.mjs', 'health', '--profile', '/tmp/profile.json'];
+    await docker(['exec', '-d', `${tag}-origin`, 'node', '/source/infra/server/smtp-tunnel-daemon.mjs', 'serve', '--profile', '/tmp/profile.json', '--key-file', '/tmp/smtp.key']);
+    const healthy = async () => {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        try { await node('origin', healthArgs); return; } catch { await new Promise((accept) => setTimeout(accept, 500)); }
+      }
+      throw new Error('SMTP daemon did not recover');
+    };
+    await healthy();
+    const signalDaemon = (signal) => code('origin', `import {readFileSync} from 'node:fs'; process.kill(JSON.parse(readFileSync('/run/pgmailcryp-smtp/ready.json','utf8')).pid, ${JSON.stringify(signal)});`);
+    await signalDaemon('SIGSTOP');
+    await docker(['exec', `${tag}-origin`, 'ip', 'link', 'delete', 'pgsmtp0']);
+    await assert.rejects(node('origin', healthArgs), /not ready/);
+    await assert.rejects(probe('origin', '203.0.113.4'));
+    await signalDaemon('SIGCONT');
+    await healthy();
+    assert.equal((await probe('origin', '203.0.113.4')).source, '203.0.113.2');
+    await signalDaemon('SIGSTOP');
+    await docker(['exec', `${tag}-origin`, 'nft', 'add', 'rule', 'inet', 'pgmailcryp_smtp', 'output', 'tcp', 'dport', '2526', 'drop']);
+    await assert.rejects(node('origin', healthArgs), /not ready/, 'a stale ready file cannot hide firewall drift');
+    await signalDaemon('SIGCONT');
+    await healthy();
+    assert.equal((await probe('origin', '203.0.113.4')).source, '203.0.113.2');
+    console.log('PASS: hardened read-only sidecar, kernel-based health, stale-marker rejection, interface recovery and firewall repair');
+  }
   console.log('PASS: bidirectional WireGuard SMTP, verified end-to-end STARTTLS, preserved sender IP, edge SNAT, web isolation, idempotence, retained unrelated firewall, outage kill switch and recovery');
 } finally {
   for (const container of containers) await docker(['rm', '-f', container]).catch(() => {});

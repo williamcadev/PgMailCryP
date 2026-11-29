@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isIP } from 'node:net';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { readFile, writeFile, lstat, mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -87,7 +87,7 @@ table inet pgmailcryp_smtp {
 
 async function privateFile(path) {
   const info = await lstat(path);
-  if (!info.isFile() || (info.mode & 0o077) || info.uid !== process.getuid()) throw new Error('Use a private regular file owned by the current user (chmod 600)');
+  if (!info.isFile() || (info.mode & 0o077) || (info.uid !== process.getuid() && process.getuid() !== 0)) throw new Error('Use a private regular file owned by the current user (chmod 600)');
   return readFile(path, 'utf8');
 }
 /** Generate on each host, not on an external email service. Return public data. */
@@ -128,6 +128,40 @@ async function installFirewall(plan) {
   await command('nft', ['-f', '-'], prefix + plan.nft);
 }
 
+export async function readSmtpTunnelProfile(path) {
+  return validateSmtpTunnel(JSON.parse(await privateFile(path)));
+}
+
+function sameRule(existing, rule) {
+  return Number(existing.table) === rule.table
+    && (rule.from ? existing.src === rule.from : ['tcp', '6', 'ipproto-6'].includes(String(existing.ipproto)) && Number(existing.dport) === 25 && existing.src === 'all')
+    && !Object.keys(existing).some((key) => !['priority', 'src', 'table', 'ipproto', 'dport', 'protocol'].includes(key))
+    && (!rule.from || existing.ipproto === undefined && existing.dport === undefined);
+}
+
+/** Kernel state, not a stale status file, is the health-check authority. */
+export async function smtpTunnelRuntimeFingerprint(input) {
+  const p = validateSmtpTunnel(input), plan = smtpTunnelPlan(p);
+  const links = JSON.parse(await command('ip', ['-j', 'link', 'show', 'dev', device]));
+  if (links.length !== 1 || !links[0].flags.includes('UP')) throw new Error('SMTP interface is down');
+  const peers = (await command('wg', ['show', device, 'peers'])).trim().split(/\s+/);
+  if (peers.length !== 1 || peers[0] !== p.peerPublicKey) throw new Error('SMTP peer does not match');
+  const allowed = (await command('wg', ['show', device, 'allowed-ips'])).trim().split(/\s+/);
+  if (allowed.length !== 2 || allowed[0] !== p.peerPublicKey || allowed[1] !== plan.allowedIPs) throw new Error('SMTP peer routing does not match');
+  const addresses = JSON.parse(await command('ip', ['-j', '-4', 'address', 'show', 'dev', device]));
+  if (!addresses[0]?.addr_info.some((address) => address.local === plan.address && address.prefixlen === 32)) throw new Error('SMTP address does not match');
+  const allRules = JSON.parse(await command('ip', ['-j', '-4', 'rule', 'show']));
+  const rules = allRules.filter((rule) => plan.rules.some((wanted) => wanted.priority === rule.priority));
+  for (const wanted of plan.rules) if (rules.filter((rule) => rule.priority === wanted.priority).length !== 1 || !rules.some((rule) => rule.priority === wanted.priority && sameRule(rule, wanted))) throw new Error('SMTP routing policy does not match');
+  const routes = JSON.parse(await command('ip', ['-j', '-4', 'route', 'show', 'table', p.role === 'origin' ? String(table) : 'main'])).filter((route) => p.role === 'origin' ? route.dst === 'default' : [p.originAddress, `${p.originAddress}/32`].includes(route.dst));
+  if (!routes.some((route) => route.dev === device && Number(route.metric) === 10 && !route.flags?.includes('linkdown')) || !routes.some((route) => route.type === 'unreachable' && Number(route.metric) === 32767)) throw new Error('SMTP routes are incomplete');
+  const firewall = JSON.parse(await command('nft', ['-j', 'list', 'table', 'inet', 'pgmailcryp_smtp'])).nftables.filter((entry) => !entry.metainfo);
+  // Kernel handles change when our own table is reinstalled. Counters and all
+  // rule expressions are retained so meaningful drift invalidates readiness.
+  const scrub = (value) => Array.isArray(value) ? value.map(scrub) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'handle').map(([key, item]) => [key, scrub(item)])) : value;
+  return createHash('sha256').update(JSON.stringify(scrub({ firewall, routes, rules }))).digest('hex');
+}
+
 /** Apply only on a dedicated edge or inside the application's own netns. */
 export async function applySmtpTunnel(input, keyFile, { applicationNamespace = false } = {}) {
   const p = validateSmtpTunnel(input), plan = smtpTunnelPlan(p);
@@ -147,7 +181,7 @@ export async function applySmtpTunnel(input, keyFile, { applicationNamespace = f
   const existingRules = JSON.parse(await command('ip', ['-j', '-4', 'rule', 'show']));
   for (const rule of plan.rules) {
     for (const existing of existingRules.filter((item) => item.priority === rule.priority)) {
-      if (Number(existing.table) !== rule.table || (rule.from ? existing.src !== rule.from : !['tcp', '6', 'ipproto-6'].includes(String(existing.ipproto)) || Number(existing.dport) !== 25) || Object.keys(existing).some((key) => !['priority', 'src', 'table', 'ipproto', 'dport', 'protocol'].includes(key)) || (rule.from ? existing.ipproto !== undefined || existing.dport !== undefined : existing.src !== 'all')) throw new Error('SMTP policy priority is already occupied; existing rules retained');
+      if (!sameRule(existing, rule)) throw new Error('SMTP policy priority is already occupied; existing rules retained');
     }
   }
   if (p.role === 'origin') await installFirewall(plan); // Kill switch first.
