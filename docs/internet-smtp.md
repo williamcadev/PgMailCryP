@@ -104,6 +104,38 @@ Ne pas écraser un MX ou un SPF existant sans intégrer les services déjà util
 Le PTR se configure chez le fournisseur de l’adresse IP, pas dans la zone DNS
 Cloudflare ordinaire du domaine.
 
+### Publication des enregistrements préparés
+
+Renseigner `cloudflare.zoneId` dans le profil privé et placer un jeton API
+limité à l’édition DNS de cette zone dans un fichier privé (`chmod 600`).
+Inspecter d’abord la zone, sans rien écrire :
+
+```sh
+node infra/server/cloudflare-dns.mjs check \
+  --profile /CHEMIN_PRIVE/profile.json \
+  --plan /CHEMIN_PRIVE/plan.json \
+  --token-file /CHEMIN_PRIVE/cloudflare-token
+```
+
+Le résultat liste, pour chaque enregistrement préparé (TXT DKIM, DMARC en
+observation, A/AAAA SMTP sans proxy), l’action `create`, `keep` ou `conflict`,
+ainsi qu’une empreinte `reviewHash`. Après relecture, publier avec cette
+empreinte exacte :
+
+```sh
+node infra/server/cloudflare-dns.mjs publish-staged \
+  --profile /CHEMIN_PRIVE/profile.json \
+  --plan /CHEMIN_PRIVE/plan.json \
+  --token-file /CHEMIN_PRIVE/cloudflare-token \
+  --review-hash EMPREINTE
+```
+
+La publication relit la zone, refuse toute modification depuis la revue et
+n’écrase jamais un enregistrement existant : un conflit doit être résolu à la
+main. Elle crée seulement les enregistrements manquants, puis vérifie l’état via
+l’API. Le MX et le SPF restent retenus, et la propagation doit encore être
+vérifiée auprès des serveurs DNS faisant autorité.
+
 ## Relais facultatif
 
 Si la connexion ne permet pas l’envoi direct, le profil peut préparer une route
@@ -141,11 +173,15 @@ Le script de vérification explicite est `apps/web/e2e/staged-dkim.mjs` ; il uti
 des messages et clés de comptes de test jetables, sans envoyer les clés privées
 OpenPGP au serveur.
 
-L’application automatique complète des plans,
-le raccordement Cloudflare et la vérification du réseau public restent à terminer.
-Les notifications transactionnelles du backend natif doivent également être
-raccordées avant une utilisation publique complète. Les restrictions de test
-du pont restent actives tant que le transport Internet n’a pas été validé.
+La publication Cloudflare des enregistrements préparés (`cloudflare-dns.mjs`)
+est disponible, avec ses contrôles hors ligne ; elle n’a pas encore été rejouée
+contre une zone réelle. Le backend natif soumet désormais ses courriels
+transactionnels (invitations, réinitialisations, notifications) au Stalwart de
+l’installation, sur l’écoute locale `127.0.0.1:1587` avec le compte
+`pgmailcryp-transport` ; seuls les expéditeurs du domaine installé sont acceptés.
+L’application automatique complète des plans et la vérification du réseau public
+restent à terminer. Les restrictions de test du pont restent actives tant que le
+transport Internet n’a pas été validé.
 
 Sources : [Cloudflare — dépannage mail](https://developers.cloudflare.com/dns/troubleshooting/email-issues/),
 [ASUS — redirection et NAT](https://www.asus.com/us/support/faq/1037906/),

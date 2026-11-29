@@ -5,6 +5,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createPlatform } from './platform.mjs';
 import { loadTls } from './tls.mjs';
 import { createListeners } from './listeners.mjs';
+import { createSmtpEmailSender, createStalwartTransport } from './email-sender.mjs';
 
 const state = resolve(process.env.PGMAILCRYP_STATE ?? '/runtime');
 const workspace = fileURLToPath(new URL('../../../', import.meta.url));
@@ -23,7 +24,13 @@ const variables = {
 for (const [key, value] of Object.entries({ ...secrets, ...variables })) process.env[key] = String(value);
 process.env.ORIGIN = installation.origin;
 process.env.BODY_SIZE_LIMIT = '16M';
-const platform = createPlatform({ directory: join(state, 'native'), migrations: process.env.PGMAILCRYP_MIGRATIONS ?? join(workspace, 'drizzle'), secrets, variables });
+// Transactional mail (invitations, resets, notifications) goes through the
+// bundled Stalwart submission listener, sharing the app's network namespace.
+// Without the transport secret, keep the explicit "not configured" sender.
+const smtpTransport = secrets.SMTP_RELAY_PASSWORD ? createStalwartTransport({ port: Number(process.env.PGMAILCRYP_SUBMISSION_PORT ?? 1587), user: `pgmailcryp-transport@${installation.domain}`, password: secrets.SMTP_RELAY_PASSWORD, name: `pgmailcryp.${installation.domain}` }) : null;
+if (!smtpTransport) console.warn('Transactional SMTP secret missing; invitations and resets cannot be sent');
+const emailSender = smtpTransport ? createSmtpEmailSender({ transport: smtpTransport, domain: installation.domain }) : undefined;
+const platform = createPlatform({ directory: join(state, 'native'), migrations: process.env.PGMAILCRYP_MIGRATIONS ?? join(workspace, 'drizzle'), secrets, variables, emailSender });
 Object.defineProperty(globalThis, Symbol.for('pgmailcryp.platform'), { value: () => platform.requestPlatform() });
 const { jobHandlers } = await import('../dist/jobs.mjs');
 const handlers = jobHandlers(platform.env);
@@ -41,5 +48,5 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   if (stopping) return; stopping = true;
   clearInterval(jobs); clearInterval(cron);
   const deadline = setTimeout(() => process.exit(1), 25_000); deadline.unref();
-  Promise.all(listeners.all.map((server) => new Promise((accept) => { server.close(accept); server.closeIdleConnections(); }))).then(async () => { await Promise.allSettled([...active]); await platform.close(); clearTimeout(deadline); });
+  Promise.all(listeners.all.map((server) => new Promise((accept) => { server.close(accept); server.closeIdleConnections(); }))).then(async () => { await Promise.allSettled([...active]); await platform.close(); smtpTransport?.close(); clearTimeout(deadline); });
 });

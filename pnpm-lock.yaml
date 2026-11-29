@@ -150,6 +150,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.2(@cloudflare/workers-types@4.20260615.1)(@electric-sql/pglite@0.3.15)(@libsql/client@0.17.4)(@prisma/client@5.22.0)(@types/pg@8.20.0)(better-sqlite3@12.8.0)(kysely@0.29.2)(mysql2@3.23.2(@types/node@22.20.1))(pg@8.20.0)(sql.js@1.14.1)
+      nodemailer:
+        specifier: 10.6.1
+        version: 10.6.1
     devDependencies:
       esbuild:
         specifier: 0.25.12
