@@ -165,10 +165,12 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
     // own frame-ancestors CSP).
     resolve: async (innerEvent) => {
       const response = await resolve(innerEvent);
-      response.headers.set(
-        "Strict-Transport-Security",
-        "max-age=63072000; includeSubDomains; preload",
-      );
+      const nativeTls = (event.platform?.env as unknown as { PGMAILCRYP_TLS_MODE?: string })?.PGMAILCRYP_TLS_MODE;
+      // A local certificate must not install a domain-wide HTTPS policy on
+      // localhost, which is also used by other independent test installations.
+      if (nativeTls !== 'local' && nativeTls !== 'disabled') {
+        response.headers.set("Strict-Transport-Security", nativeTls === 'provided' ? 'max-age=31536000' : 'max-age=63072000; includeSubDomains; preload');
+      }
       response.headers.set("X-Content-Type-Options", "nosniff");
       expireLegacySessionCookies(innerEvent.request, response);
       return response;

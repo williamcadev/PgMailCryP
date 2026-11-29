@@ -56,7 +56,7 @@ export async function backup({ state, output, keyFile }) {
   }
 }
 
-export async function restore({ input, state, keyFile, port }) {
+export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, renewLocalTls = false }) {
   input = resolve(input); state = resolve(state); keyFile = resolve(keyFile);
   await absent(state); outside(input, state); outside(keyFile, state);
   const key = await recoveryKey(keyFile);
@@ -75,7 +75,7 @@ export async function restore({ input, state, keyFile, port }) {
     await mkdir(state, { mode: 0o700 }); published = true;
     await cp(join(snapshot, 'state'), state, { recursive: true, force: false, errorOnExist: true });
     await rm(join(state, 'installation.json'));
-    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node' });
+    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
     await rm(join(state, 'setup-url.txt'), { force: true });
     if (installation.project === metadata.installation.project) throw new Error('Restore must use a distinct installation directory');
     await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);
@@ -119,7 +119,11 @@ export async function upgrade(options) {
     const installation = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
     let ready = false;
     for (let attempt = 0; attempt < 60; attempt++) {
-      try { const response = await fetch(`${installation.origin}/healthz`, { signal: AbortSignal.timeout(2000) }); ready = response.ok && (await response.json()).runtime === 'node-sqlite'; } catch { /* starting */ }
+      try {
+        if (installation.tls) {
+          await docker(state, ['exec', '-T', 'app', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz',{signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok||(await r.json()).runtime!=='node-sqlite')process.exitCode=1}).catch(()=>{process.exitCode=1})"], true); ready = true;
+        } else { const response = await fetch(`${installation.origin}/healthz`, { signal: AbortSignal.timeout(2000) }); ready = response.ok && (await response.json()).runtime === 'node-sqlite'; }
+      } catch { /* starting */ }
       if (ready) break;
       await new Promise((accept) => setTimeout(accept, 1000));
     }
@@ -146,7 +150,7 @@ async function main() {
     console.log('Upgrade started successfully with a verified encrypted backup retained. Check SMTP delivery before reopening access.'); return;
   }
   if (command === 'restore' && flag('--state') && flag('--input') && flag('--key-file')) {
-    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined });
+    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), renewLocalTls: args.includes('--renew-local-tls') });
     console.log(`Restore integrity verified at ${result.origin}; services remain stopped. Start with docker compose -f STATE/compose.json up -d.`); return;
   }
   throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT]');

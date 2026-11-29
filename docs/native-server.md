@@ -27,7 +27,7 @@ d’un ancien pilote sans conversion explicite et vérifiée.
 
 ## Limites actuelles
 
-- Installation isolée : HTTP sur une adresse locale, aucun SMTP public ni DNS
+- Installation isolée : HTTP ou HTTPS sur une adresse locale, aucun SMTP public ni DNS
   configuré, destinataires limités au domaine de test.
 - Sauvegarde/restauration groupée disponible : voir
   [la procédure de récupération](backup-restore.md). Les images Docker doivent
@@ -40,7 +40,9 @@ d’un ancien pilote sans conversion explicite et vérifiée.
 - Les opérations conditionnelles du stockage objet ne sont pas implémentées ;
   elles échouent explicitement. Les chemins actuellement utilisés n’en dépendent
   pas.
-- HTTPS et transport SMTP Internet restent à valider avant ouverture publique.
+- HTTPS intégré disponible : voir [la procédure HTTPS](https.md). Certificats
+  publics automatiques et transport SMTP Internet restent à valider avant
+  ouverture publique.
 
 Ce changement de runtime n’étend pas les garanties OpenPGP : le serveur voit
 toujours le SMTP ordinaire entrant avant chiffrement et les métadonnées de

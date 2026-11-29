@@ -84,6 +84,10 @@ Les outils de [sauvegarde chiffrée, restauration et mise à jour](docs/backup-r
 couvrent l’application, le pont et les données Stalwart. Les clés privées
 OpenPGP restent à sauvegarder séparément sur les appareils.
 
+Le serveur natif propose aussi [HTTPS intégré](docs/https.md) : certificat local
+pour les essais sans DNS, ou certificat fourni pour le domaine de l’installation.
+L’accès public et le SMTP Internet restent à activer séparément.
+
 ### Installer la version de test isolée
 
 Prérequis : Linux, Docker Engine + Compose, Node.js 20.19+ pour l’installateur,

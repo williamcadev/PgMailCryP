@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createPlatform } from './platform.mjs';
-import { setClientAddress } from './client-address.mjs';
+import { loadTls } from './tls.mjs';
+import { createListeners } from './listeners.mjs';
 
 const state = resolve(process.env.PGMAILCRYP_STATE ?? '/runtime');
 const workspace = fileURLToPath(new URL('../../../', import.meta.url));
@@ -12,10 +12,12 @@ const secrets = JSON.parse(await readFile(join(state, 'secrets.json'), 'utf8'));
 const installation = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
 if (!installation.domain || !installation.origin) throw new Error('Installation metadata is incomplete');
 if (installation.runtime !== 'node') throw new Error('This installation requires a verified migration before using the native runtime');
+const tls = await loadTls(state, installation);
 const variables = {
   ORIGINS: installation.origin, SETUP_TOKEN: secrets.SETUP_TOKEN, PGMAILCRYP_INSTALL_MODE: installation.mode,
   PGMAILCRYP_DOMAIN: installation.domain, PGP_LOCAL_DELIVERY: 'smtp',
   PGP_SMTP_RELAY_URL: 'http://127.0.0.1:8788/send', LOG_LEVEL: 'warn',
+  PGMAILCRYP_TLS_MODE: installation.tls?.mode ?? 'disabled',
 };
 // SvelteKit explicit env variables are initialized from process.env by adapter-node.
 for (const [key, value] of Object.entries({ ...secrets, ...variables })) process.env[key] = String(value);
@@ -31,17 +33,13 @@ const active = new Set();
 const track = (promise) => { const task = Promise.resolve(promise).catch(() => { console.error('Native maintenance task failed; durable jobs retained'); }).finally(() => active.delete(task)); active.add(task); };
 const jobs = setInterval(() => { if (draining) return; draining = true; track((async () => { try { await platform.outbound.drain(handlers.outbound); await platform.inbound.drain(handlers.inbound); await platform.webhook.drain(handlers.webhook); } finally { draining = false; } })()); }, 1000);
 const cron = setInterval(() => { if (sweeping) return; sweeping = true; track(Promise.resolve().then(handlers.sweep).finally(() => { sweeping = false; })); }, 30_000);
-const server = createServer((req, res) => {
-  setClientAddress(req, process.env.PGMAILCRYP_TRUST_LOOPBACK_PROXY === '1');
-  if (req.url === '/healthz' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end('{"status":"ready","runtime":"node-sqlite"}'); return; }
-  handler(req, res);
-});
-server.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => console.log('PgMailCryP native server ready'));
+const listeners = createListeners(handler, { tls, hsts: installation.tls?.mode === 'provided', trustLoopbackProxy: process.env.PGMAILCRYP_TRUST_LOOPBACK_PROXY === '1' });
+listeners.http.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => console.log('PgMailCryP internal HTTP ready'));
+if (listeners.https) listeners.https.listen(Number(process.env.TLS_PORT ?? 8443), process.env.HOST ?? '127.0.0.1', () => console.log('PgMailCryP HTTPS ready'));
 let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   if (stopping) return; stopping = true;
   clearInterval(jobs); clearInterval(cron);
   const deadline = setTimeout(() => process.exit(1), 25_000); deadline.unref();
-  server.close(async () => { await Promise.allSettled([...active]); await platform.close(); clearTimeout(deadline); });
-  server.closeIdleConnections();
+  Promise.all(listeners.all.map((server) => new Promise((accept) => { server.close(accept); server.closeIdleConnections(); }))).then(async () => { await Promise.allSettled([...active]); await platform.close(); clearTimeout(deadline); });
 });

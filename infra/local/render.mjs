@@ -3,8 +3,9 @@ import { mkdir, readFile, writeFile, chmod, access } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { prepareTls } from '../server/tls.mjs';
 
-export async function renderLocalInstall({ domain, output, port = 18787, runtime }) {
+export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false }) {
   domain = String(domain ?? '').trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(domain) || domain.includes('..')) throw new Error('Provide this installation’s domain with --domain');
   if (!Number.isInteger(port) || port < 1024 || port > 65513) throw new Error('Invalid application port');
@@ -21,6 +22,17 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   runtime ??= installedRuntime ?? 'node';
   if (!['node', 'wrangler'].includes(runtime)) throw new Error('Unsupported server runtime');
   if (installedRuntime && installedRuntime !== runtime) throw new Error('Runtime migration requires a verified data conversion; existing data retained');
+  const mode = tlsMode ?? (https ? 'local' : previous?.tls?.mode ?? ((certFile || keyFile) ? 'provided' : undefined));
+  if (mode && runtime !== 'node') throw new Error('Bundled HTTPS requires the native runtime');
+  if (previous && (previous.tls?.mode ?? undefined) !== mode) throw new Error('Changing HTTP/TLS mode requires a separate installation and device-key export');
+  origin ??= previous?.origin ?? `${mode ? 'https' : 'http'}://localhost:${port}`;
+  const url = new URL(origin);
+  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash || url.origin !== origin || url.protocol !== (mode ? 'https:' : 'http:')) throw new Error('Invalid canonical installation origin');
+  if ((!mode || mode === 'local') && origin !== `${mode ? 'https' : 'http'}://localhost:${port}`) throw new Error('Local test origin must use localhost and the installation port');
+  if (mode === 'provided' && url.hostname !== domain && !url.hostname.endsWith(`.${domain}`)) throw new Error('HTTPS hostname must belong to this installation domain');
+  if (previous && origin !== previous.origin) throw new Error('Changing the origin requires a separate installation and device-key export');
+  if (renewLocalTls && mode !== 'local') throw new Error('Renewal requires local HTTPS test mode');
+  const tls = await prepareTls({ directory, mode, origin, certFile, keyFile, renew: renewLocalTls });
   async function privateFile(name, value) { const path = join(directory, name); await writeFile(path, value, { mode: 0o600 }); await chmod(path, 0o600); }
   let secrets;
   try { secrets = JSON.parse(await readFile(join(directory, 'secrets.json'), 'utf8')); }
@@ -30,7 +42,6 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     await privateFile('secrets.json', JSON.stringify(secrets));
   }
   const project = previous?.project ?? `pgmailcryp-${createHash('sha256').update(`${domain}\0${directory}\0${port}`).digest('hex').slice(0, 10)}`;
-  const origin = `http://localhost:${port}`;
   const { BRIDGE_SMTP_PASSWORD: _bridgePassword, SMTP_RELAY_PASSWORD: _relayPassword, ...workerSecrets } = secrets;
   const vars = { ...workerSecrets, PGMAILCRYP_INSTALL_MODE: 'isolated-local-test', PGMAILCRYP_DOMAIN: domain, ORIGINS: origin, PGP_SMTP_RELAY_URL: 'http://127.0.0.1:8788/send', PGP_LOCAL_DELIVERY: 'smtp', LOG_LEVEL: 'warn' };
   await privateFile('.dev.vars', Object.entries(vars).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n');
@@ -62,7 +73,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     name: project,
     services: {
       network: { image: versions.node, command: ['node', '--max-old-space-size=16', '-e', 'setInterval(() => {}, 3600000)'], restart: 'unless-stopped', init: true, mem_limit: '64m', cpus: 0.1,
-        ports: [`127.0.0.1:${port}:8787`, `127.0.0.1:${port + 22}:8080`] },
+        ports: [`127.0.0.1:${port}:${tls ? 8443 : 8787}`, `127.0.0.1:${port + 22}:8080`] },
       app: { build: { context: source, dockerfile: runtime === 'node' ? 'infra/server/Dockerfile' : 'infra/local/Dockerfile' }, image: `${project}:local`, network_mode: 'service:network', depends_on: ['network'], restart: 'unless-stopped', init: true, mem_limit: runtime === 'node' ? '1024m' : '2304m', cpus: 1.5,
         volumes: [`${directory}:/runtime`],
         environment: { WRANGLER_SEND_METRICS: 'false', CI: 'true', ...(runtime === 'node' ? { HOST: '0.0.0.0' } : {}) } },
@@ -74,12 +85,12 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     volumes: { 'stalwart-config': {}, 'stalwart-data': {} },
   };
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => { if (value.startsWith('--')) pairs.push([value.slice(2), all[i + 1]]); return pairs; }, []));
   if (!args.domain || !args.output) throw new Error('Usage: node infra/local/render.mjs --domain YOUR_DOMAIN --output STATE_DIRECTORY [--port 18787]');
-  console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime })));
+  console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime, https: Object.hasOwn(args, 'https'), origin: args.origin, certFile: args['tls-cert'], keyFile: args['tls-key'], renewLocalTls: Object.hasOwn(args, 'renew-local-tls') })));
 }

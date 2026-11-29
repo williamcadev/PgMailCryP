@@ -18,7 +18,7 @@ const marker = `PGP_BROWSER_${Date.now()}`;
 const bytes = new Uint8Array([0, 1, 255, 128, 13, 10, 0, 42]);
 const attachment = join(directory, `${marker}.bin`);
 await writeFile(attachment, bytes);
-const browser = await puppeteer.launch({ browser: process.env.PGP_TEST_ENGINE ?? 'firefox', executablePath: process.env.PGP_TEST_BROWSER, headless: true });
+const browser = await puppeteer.launch({ browser: process.env.PGP_TEST_ENGINE ?? 'firefox', executablePath: process.env.PGP_TEST_BROWSER, headless: true, acceptInsecureCerts: process.env.PGP_TEST_LOCAL_TLS === '1' });
 const pages = [], leaks = [], errors = [];
 async function button(page, name) {
   await page.bringToFront();
