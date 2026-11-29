@@ -101,6 +101,34 @@ Cette étape ne crée pas le VPN d'accès web, ne publie pas de DNS et n'ouvre p
 le port SMTP de Stalwart. L'installation demeure en mode de test isolé jusqu'à
 la validation du parcours Internet complet.
 
+## Préparation de la réception SMTP Internet
+
+Le module `infra/server/stalwart-inbound.mjs` prépare le listener SMTP sur
+l'adresse privée du tunnel. Il exige un certificat publiquement reconnu et
+un contrôle réel du hook authentifié des destinataires avant de modifier
+Stalwart. Le TLS se termine dans Stalwart. Les connexions sans STARTTLS ne
+peuvent pas dépasser MAIL FROM ; certains anciens expéditeurs sans TLS ne
+pourront donc pas livrer. Le port 25 n'annonce pas d'authentification SASL.
+
+Seules les adresses actives du domaine possédant une clé OpenPGP utilisable
+sont acceptées. Une clé manquante ou un hook indisponible produit un refus
+temporaire ; les inconnus et le relais vers d'autres domaines sont refusés.
+L'identifiant du certificat est conservé dans un fichier privé pour permettre
+son renouvellement sans créer de doublon. Ce module ne renouvelle pas lui-même
+les certificats, ne choisit pas le transport sortant et ne publie pas de MX.
+Son raccordement à l'installateur reste à terminer avant une activation gérée.
+
+Le test explicite `infra/server/stalwart-inbound.integration.mjs` utilise une
+installation jetable et des images locales immuables. Il exige les variables
+privées `PGMAILCRYP_SMTP_TEST_PROFILE`, `PGMAILCRYP_SMTP_TEST_CERT`,
+`PGMAILCRYP_SMTP_TEST_KEY`, `PGMAILCRYP_SMTP_TEST_APP_IMAGE` et
+`PGMAILCRYP_SMTP_TEST_TUNNEL_IMAGE`. Le profil de test reprend les noms couverts
+par le certificat fourni ; son endpoint WireGuard est remplacé par une adresse
+de documentation, sans pair réel. Le test couvre STARTTLS avec validation
+publique, le refus du SMTP clair, les destinataires connus/inconnus/sans clé,
+le refus du relais, la panne du hook et la réutilisation du certificat. Il
+n'envoie aucun DATA et ne remplace pas une livraison Internet complète.
+
 ## Limites actuelles
 
 - Installation isolée : HTTP ou HTTPS sur une adresse locale, aucun SMTP public ni DNS
