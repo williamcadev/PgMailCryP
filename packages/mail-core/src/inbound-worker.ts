@@ -4,7 +4,7 @@ import * as schema from "@doota/db/schema";
 import { resolveRecipient } from "./resolver";
 import { importKey, putEncryptedBlob } from "./crypto";
 import { log } from "./log";
-import { decodeStalwartWebhook, MAX_INGRESS_BYTES } from "./ingress";
+import { decodeStalwartWebhook, ingressAuthorized, MAX_INGRESS_BYTES } from "./ingress";
 import { storePgpIncoming } from "./pgp";
 import PostalMime from "postal-mime";
 
@@ -148,13 +148,7 @@ export async function handleEmail(
 /** Adapt a Stalwart HTTP delivery into the existing Cloudflare mail pipeline. */
 export async function handleStalwartWebhook(request: Request, env: MailEnv): Promise<Response> {
   if (!env.STALWART_INGRESS_TOKEN) return new Response("Stalwart ingress is not configured", { status: 503 });
-  const authorization = request.headers.get("authorization") ?? "";
-  const expected = `Bearer ${env.STALWART_INGRESS_TOKEN}`;
-  let mismatch = authorization.length ^ expected.length;
-  for (let index = 0; index < Math.max(authorization.length, expected.length); index++) {
-    mismatch |= (authorization.charCodeAt(index) || 0) ^ (expected.charCodeAt(index) || 0);
-  }
-  if (mismatch !== 0) return new Response("Unauthorized", { status: 401 });
+  if (!ingressAuthorized(request, env.STALWART_INGRESS_TOKEN)) return new Response("Unauthorized", { status: 401 });
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: { Allow: "POST" } });
   if (Number(request.headers.get("content-length")) > MAX_INGRESS_BYTES * 1.4) {
     return new Response("Payload too large", { status: 413 });

@@ -13,7 +13,8 @@ export function createListeners(handler, { tls, hsts = false, trustLoopbackProxy
     }
     // The unexposed HTTP port is only for the authenticated SMTP ingress and
     // health probes. Forwarded headers can never turn HTTP into a web session.
-    if (tls && !req.socket.encrypted && !(req.url === '/ingress/stalwart' && req.method === 'POST')) {
+    const privateIngress = req.method === 'POST' && ['/ingress/stalwart', '/ingress/stalwart/recipient'].includes(req.url);
+    if (tls && !req.socket.encrypted && !privateIngress) {
       res.writeHead(426, { 'content-type': 'text/plain', 'cache-control': 'no-store', connection: 'close' }); res.end('HTTPS required'); return;
     }
     handler(req, res);

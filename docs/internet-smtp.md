@@ -86,6 +86,31 @@ Vérifier séparément l’envoi direct, le PTR et sa correspondance avec le nom
 SMTP. Un échec de connexion vers deux destinations indique un problème à
 diagnostiquer ; il ne prouve pas à lui seul quel équipement filtre le trafic.
 
+### Validation des destinataires avant acceptation
+
+L'application fournit `POST /ingress/stalwart/recipient`, un endpoint privé
+authentifié par le même secret Bearer que la livraison. Il comprend le format
+MTA Hook v1 de Stalwart à l'étape `rcpt` et contrôle le dernier destinataire de
+l'enveloppe, correspondant à la commande en cours. Il ne reçoit aucun contenu
+de message et ne crée aucun objet de stockage.
+
+Il accepte uniquement les adresses du domaine installé qui aboutissent à une
+boîte personnelle active avec une clé publique OpenPGP utilisable. Les alias
+actifs et le sous-adressage configuré suivent le même résolveur que la
+livraison. Les boîtes inconnues, partagées, de service ou désactivées et les
+domaines inactifs donnent un refus SMTP 550. Une clé absente ou inutilisable,
+ou une défaillance de base de données, donne un refus temporaire 451.
+
+Ce contrôle est testé dans l'application et a été raccordé temporairement au
+listener privé de Stalwart 1.2.1 : destinataire connu accepté (250), adresse
+inconnue et relais tiers refusés (550), endpoint indisponible différé (451).
+Ces sondes RCPT n'ont stocké aucun message et la configuration initiale a été
+rétablie après le test. Le raccordement au listener SMTP Internet reste à
+réaliser et à vérifier. Avant toute ouverture,
+le hook devra être obligatoire à `rcpt`, avec `tempFailOnError: true`, et le
+relais vers un domaine tiers devra rester interdit aux clients non authentifiés.
+Le hook ne remplace pas les contrôles de livraison au moment du stockage.
+
 ## Cloudflare et DNS mail
 
 Utiliser des noms différents pour le webmail et SMTP. Le nom ciblé par le MX

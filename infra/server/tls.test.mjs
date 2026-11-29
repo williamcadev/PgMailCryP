@@ -54,6 +54,12 @@ test('real HTTPS verifies its certificate; private HTTP cannot serve login even 
     assert.equal(health.status, 200);
     const ingress = await request(httpGet, { hostname: '127.0.0.1', port: httpPort, method: 'POST', path: '/ingress/stalwart', agent: false });
     assert.equal(ingress.status, 200); assert.equal(calls, 2, 'SMTP ingress reaches its existing authentication handler');
+    const recipient = await request(httpGet, { hostname: '127.0.0.1', port: httpPort, method: 'POST', path: '/ingress/stalwart/recipient', agent: false });
+    assert.equal(recipient.status, 200); assert.equal(calls, 3, 'RCPT hook reaches its bearer authentication handler');
+    for (const path of ['/ingress/stalwart/recipient?bypass=1', '/ingress/stalwart/recipient/']) {
+      assert.equal((await request(httpGet, { hostname: '127.0.0.1', port: httpPort, method: 'POST', path, agent: false })).status, 426);
+    }
+    assert.equal((await request(httpGet, { hostname: '127.0.0.1', port: httpPort, path: '/ingress/stalwart/recipient', agent: false })).status, 426);
   } finally { await Promise.all(listeners.all.map((server) => new Promise((accept) => { server.close(accept); server.closeIdleConnections(); }))); }
 });
 

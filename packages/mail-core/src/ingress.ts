@@ -2,6 +2,17 @@
 
 export const MAX_INGRESS_BYTES = 10 * 1024 * 1024;
 
+/** Shared bearer gate for the private delivery and SMTP recipient endpoints. */
+export function ingressAuthorized(request: Request, token: string): boolean {
+  const authorization = request.headers.get('authorization') ?? '';
+  const expected = `Bearer ${token}`;
+  let mismatch = authorization.length ^ expected.length;
+  for (let index = 0; index < Math.max(authorization.length, expected.length); index++) {
+    mismatch |= (authorization.charCodeAt(index) || 0) ^ (expected.charCodeAt(index) || 0);
+  }
+  return mismatch === 0;
+}
+
 /** Normalized message delivered by an ingress adapter before mailbox routing. */
 export type IngressMessage = {
   /** Original RFC 5322 bytes. The adapter must not parse and rebuild the MIME. */
