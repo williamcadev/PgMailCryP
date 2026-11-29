@@ -179,6 +179,19 @@ contre une zone réelle. Le backend natif soumet désormais ses courriels
 transactionnels (invitations, réinitialisations, notifications) au Stalwart de
 l’installation, sur l’écoute locale `127.0.0.1:1587` avec le compte
 `pgmailcryp-transport` ; seuls les expéditeurs du domaine installé sont acceptés.
+Les tests avec un serveur SMTP local vérifient l'authentification, l'absence
+d'en-tête Bcc transmis et la distinction entre refus temporaires (4xx) et
+définitifs (5xx), y compris lorsqu'une partie des destinataires a été acceptée.
+Une livraison partielle reste une erreur pour l'appelant ; relancer le message
+entier peut donc produire un doublon chez les destinataires déjà acceptés.
+Le 29 novembre 2026, le raccordement a été vérifié sur Stalwart 1.2.1 réel dans
+une installation HTTPS isolée : authentification, refus d'un mauvais mot de
+passe, livraison à deux comptes jetables dont un en Bcc, stockage OpenPGP et
+déchiffrement sur l'appareil avec récupération exacte de la pièce jointe.
+L'en-tête Bcc était absent des deux copies. Le pont ayant différé le second
+destinataire avec un 452, Stalwart a conservé puis livré cette copie lors de sa
+nouvelle tentative, deux minutes plus tard. L'installation isolée bloque les
+destinataires transactionnels externes avant soumission SMTP, dans To, Cc et Bcc.
 L’application automatique complète des plans et la vérification du réseau public
 restent à terminer. Les restrictions de test du pont restent actives tant que le
 transport Internet n’a pas été validé.

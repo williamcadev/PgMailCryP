@@ -29,7 +29,8 @@ process.env.BODY_SIZE_LIMIT = '16M';
 // Without the transport secret, keep the explicit "not configured" sender.
 const smtpTransport = secrets.SMTP_RELAY_PASSWORD ? createStalwartTransport({ port: Number(process.env.PGMAILCRYP_SUBMISSION_PORT ?? 1587), user: `pgmailcryp-transport@${installation.domain}`, password: secrets.SMTP_RELAY_PASSWORD, name: `pgmailcryp.${installation.domain}` }) : null;
 if (!smtpTransport) console.warn('Transactional SMTP secret missing; invitations and resets cannot be sent');
-const emailSender = smtpTransport ? createSmtpEmailSender({ transport: smtpTransport, domain: installation.domain }) : undefined;
+const emailSender = smtpTransport ? createSmtpEmailSender({ transport: smtpTransport, domain: installation.domain,
+  allowedRecipientDomains: installation.mode === 'isolated-local-test' ? [installation.domain] : undefined }) : undefined;
 const platform = createPlatform({ directory: join(state, 'native'), migrations: process.env.PGMAILCRYP_MIGRATIONS ?? join(workspace, 'drizzle'), secrets, variables, emailSender });
 Object.defineProperty(globalThis, Symbol.for('pgmailcryp.platform'), { value: () => platform.requestPlatform() });
 const { jobHandlers } = await import('../dist/jobs.mjs');

@@ -13,6 +13,13 @@ function mailbox(value, field) {
 const list = (value, field) => (value == null ? [] : Array.isArray(value) ? value : [value]).map((item) => mailbox(item, field));
 const addressOf = (entry) => (typeof entry === 'string' ? entry : entry.address).toLowerCase();
 
+function submissionError(responseCode) {
+  const code = Number(responseCode);
+  if (Number.isInteger(code) && code >= 500 && code < 600) return new Error(`SMTP ${code}: message rejected by submission server`);
+  if (Number.isInteger(code) && code >= 400 && code < 500) return new Error(`SMTP ${code}: submission deferred, retry later`);
+  return new Error('SMTP submission server unavailable, retry later');
+}
+
 function attachment(item) {
   if (!item || typeof item.filename !== 'string' || !(item.content instanceof Uint8Array)) throw new Error('Invalid attachment');
   // Bytes only: never let a caller turn an attachment into a file or URL read.
@@ -26,15 +33,17 @@ function attachment(item) {
  * them. Only senders of the installation domain are accepted. Errors carry the
  * SMTP class (5xx permanent, otherwise retryable) but never the server text.
  */
-export function createSmtpEmailSender({ transport, domain }) {
+export function createSmtpEmailSender({ transport, domain, allowedRecipientDomains }) {
   domain = String(domain ?? '').toLowerCase();
   if (!domain) throw new Error('Installation domain is required for transactional mail');
+  const recipientDomains = allowedRecipientDomains == null ? null : new Set(allowedRecipientDomains.map((value) => value.toLowerCase()));
   return {
     async send(message) {
       const from = mailbox(message?.from, 'sender');
       if (addressOf(from).split('@')[1] !== domain) throw new Error('Sender domain not allowed for this installation');
       const to = list(message.to, 'recipient'), cc = list(message.cc, 'recipient'), bcc = list(message.bcc, 'recipient');
       if (!to.length && !cc.length && !bcc.length) throw new Error('At least one recipient is required');
+      if (recipientDomains && [...to, ...cc, ...bcc].some((entry) => !recipientDomains.has(addressOf(entry).split('@')[1]))) throw new Error('Recipient domain not allowed for this installation');
       if (typeof message.subject !== 'string' || (typeof message.text !== 'string' && typeof message.html !== 'string')) throw new Error('Subject and body are required');
       const attachments = (message.attachments ?? []).map(attachment);
       let info;
@@ -48,12 +57,17 @@ export function createSmtpEmailSender({ transport, domain }) {
           disableFileAccess: true, disableUrlAccess: true,
         });
       } catch (error) {
-        const code = Number(error?.responseCode);
-        if (code >= 500 && code < 600) throw new Error(`SMTP ${code}: message rejected by submission server`);
-        if (code >= 400 && code < 500) throw new Error(`SMTP ${code}: submission deferred, retry later`);
-        throw new Error('SMTP submission server unavailable, retry later');
+        throw submissionError(error?.responseCode);
       }
-      if (info?.rejected?.length) throw new Error('SMTP 550: message rejected by submission server');
+      if (info?.rejected?.length) {
+        // Nodemailer resolves after DATA when any recipient was accepted, even
+        // if other RCPT commands failed. A temporary refusal must not become a
+        // permanent 550 just because the remaining recipients were delivered.
+        const codes = (info.rejectedErrors ?? []).map((error) => Number(error?.responseCode));
+        const deferred = codes.find((code) => Number.isInteger(code) && code >= 400 && code < 500);
+        const permanent = codes.length === info.rejected.length && codes.every((code) => Number.isInteger(code) && code >= 500 && code < 600);
+        throw submissionError(deferred ?? (permanent ? codes[0] : undefined));
+      }
       return { messageId: info?.messageId ?? null };
     },
   };

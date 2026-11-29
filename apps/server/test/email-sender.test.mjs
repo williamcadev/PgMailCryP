@@ -42,10 +42,69 @@ test('SMTP failures keep the retry class without echoing server text', async () 
   await assert.rejects(failing(new Error('ECONNREFUSED')).send(mail), /unavailable/);
 });
 
+test('isolated installations refuse external To, Cc and Bcc before SMTP submission', async () => {
+  const sent = [];
+  const sender = createSmtpEmailSender({ transport: { sendMail: async (mail) => { sent.push(mail); return { messageId: '<test@example.test>' }; } }, domain: 'example.test', allowedRecipientDomains: ['Example.Test'] });
+  const mail = { from: 'noreply@example.test', to: 'alice@example.test', subject: 's', text: 't' };
+  for (const recipients of [{ to: 'a@external.test' }, { cc: 'a@external.test' }, { bcc: 'a@external.test' }, { to: ['alice@example.test', 'a@external.test'] }]) {
+    await assert.rejects(sender.send({ ...mail, ...recipients }), /Recipient domain not allowed/);
+  }
+  assert.equal(sent.length, 0);
+  await sender.send({ ...mail, bcc: { email: 'bob@EXAMPLE.TEST', name: 'Bob' } });
+  assert.equal(sent.length, 1);
+});
+
 test('plaintext submission is restricted to loopback with a real secret', () => {
   assert.throws(() => createStalwartTransport({ host: '192.0.2.1', user: 'u@example.test', password: 'p'.repeat(40) }), /loopback/);
   assert.throws(() => createStalwartTransport({ user: 'u@example.test', password: 'short' }), /credentials/);
   createStalwartTransport({ user: 'u@example.test', password: 'p'.repeat(40) }).close();
+});
+
+test('partial SMTP results retain temporary failures and treat missing diagnostics as retryable', async () => {
+  const mail = { from: 'x@example.test', to: ['a@external.test', 'b@external.test'], subject: 's', text: 't' };
+  for (const info of [
+    { rejected: ['b@external.test'] },
+    { rejected: ['b@external.test'], rejectedErrors: [{ responseCode: 550 }, {}] },
+  ]) {
+    const sender = createSmtpEmailSender({ transport: { sendMail: async () => info }, domain: 'example.test' });
+    await assert.rejects(sender.send(mail), (error) => !/550|rejected/.test(error.message) && /retry later/.test(error.message));
+  }
+});
+
+test('real SMTP partial delivery preserves 4xx/5xx classification without leaking recipient diagnostics', async () => {
+  const { SMTPServer } = await import('smtp-server');
+  const password = 'p'.repeat(40), received = [];
+  const server = new SMTPServer({
+    authOptional: false, allowInsecureAuth: true, disabledCommands: ['STARTTLS'], logger: false,
+    onAuth(_auth, _session, callback) { callback(null, { user: 'transport' }); },
+    onRcptTo(address, _session, callback) {
+      const code = address.address.startsWith('deferred@') ? 451 : address.address.startsWith('refused@') ? 550 : null;
+      callback(code ? Object.assign(new Error('private recipient diagnostic'), { responseCode: code }) : null);
+    },
+    onData(stream, session, callback) {
+      stream.resume();
+      stream.on('end', () => { received.push(session.envelope.rcptTo.map((item) => item.address)); callback(); });
+    },
+  });
+  await new Promise((accept) => server.listen(0, '127.0.0.1', accept));
+  const transport = createStalwartTransport({ port: server.server.address().port, user: 'transport', password });
+  try {
+    const sender = createSmtpEmailSender({ transport, domain: 'example.test' });
+    for (const [to, code] of [
+      [['accepted@external.test', 'deferred@external.test'], 451],
+      [['accepted@external.test', 'refused@external.test'], 550],
+      [['accepted@external.test', 'deferred@external.test', 'refused@external.test'], 451],
+      [['deferred@external.test', 'refused@external.test'], 451],
+    ]) {
+      await assert.rejects(sender.send({ from: 'x@example.test', to, subject: 's', text: 't' }), (error) => {
+        assert.match(error.message, new RegExp(`^SMTP ${code}:`));
+        assert.ok(!/private|@external/.test(error.message));
+        assert.equal(/rejected/.test(error.message), code === 550);
+        return true;
+      });
+    }
+    assert.deepEqual(received, Array.from({ length: 3 }, () => ['accepted@external.test']));
+  } finally { transport.close(); await new Promise((accept) => server.close(accept)); }
 });
 
 test('real SMTP submission authenticates on loopback, strips Bcc and maps server rejections', async () => {

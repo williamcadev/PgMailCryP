@@ -33,8 +33,11 @@ d’un ancien pilote sans conversion explicite et vérifiée.
   [la procédure de récupération](backup-restore.md). Les images Docker doivent
   être conservées séparément pour une reprise sur une autre machine.
 - Migration depuis Wrangler à terminer.
-- Envoi des notifications transactionnelles du backend natif à raccorder ;
-  une erreur explicite empêche le repli historique qui journalise les messages.
+- Courriels transactionnels raccordés au Stalwart groupé avec authentification
+  sur loopback. Les tests SMTP locaux couvrent les destinataires cachés, les
+  refus temporaires et définitifs, y compris les livraisons partielles.
+  L'installation isolée limite aussi leurs destinataires au domaine de test,
+  dans To, Cc et Bcc. Une absence de configuration provoque une erreur explicite.
 - Anciennes versions d’objets conservées : collecte des fichiers inutilisés,
   quotas et gestion du disque plein à compléter.
 - Les opérations conditionnelles du stockage objet ne sont pas implémentées ;
@@ -73,3 +76,13 @@ empreintes des comptes, autorisations, clés publiques, messages et références
 d’objets étaient identiques ; chaque fichier référencé correspondait à son
 empreinte et `PRAGMA quick_check` renvoyait `ok`. Ce contrôle de redémarrage ne
 remplace pas un test de restauration d’une sauvegarde complète.
+
+Validation du 29 novembre 2026 : mise à jour d'une installation HTTPS isolée,
+avec sauvegarde chiffrée préalable. Les neuf tables contrôlées (comptes,
+autorisations, clés publiques, messages, brouillons et références d'objets)
+conservaient leurs effectifs et leurs empreintes après remplacement de l'image.
+L'adaptateur transactionnel déployé a ensuite soumis et livré un message via
+Stalwart réel, tout en refusant les destinataires externes dans To, Cc et Bcc.
+Le parcours Firefox complet a passé après mise à jour : connexion des deux
+comptes jetables, envoi chiffré, signatures vérifiées, pièce jointe binaire
+intacte, réponse et transfert. Les clés privées sont restées sur l'appareil.
