@@ -87,6 +87,8 @@ OpenPGP restent à sauvegarder séparément sur les appareils.
 Le serveur natif propose aussi [HTTPS intégré](docs/https.md) : certificat local
 pour les essais sans DNS, ou certificat fourni pour le domaine de l’installation.
 L’accès public et le SMTP Internet restent à activer séparément.
+La [préparation SMTP Internet](docs/internet-smtp.md) utilise un profil privé par
+installation et produit un plan DNS et Stalwart avant toute activation.
 
 ### Installer la version de test isolée
 

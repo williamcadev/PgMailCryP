@@ -22,8 +22,11 @@ const browser = await puppeteer.launch({ browser: process.env.PGP_TEST_ENGINE ??
 const pages = [], leaks = [], errors = [];
 async function button(page, name) {
   await page.bringToFront();
-  await page.waitForFunction((text) => [...document.querySelectorAll('button')].some((button) => button.textContent.trim() === text && !button.disabled), { timeout: 60_000 }, name);
-  await page.evaluate((text) => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === text && !button.disabled).click(), name);
+  await page.waitForFunction((text) => {
+    const target = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === text && !button.disabled);
+    if (!target) return false;
+    target.click(); return true;
+  }, { timeout: 60_000 }, name);
 }
 async function fill(page, label, value) {
   await page.bringToFront();

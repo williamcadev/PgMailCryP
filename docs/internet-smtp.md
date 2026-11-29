@@ -1,0 +1,153 @@
+# Préparer une installation pour SMTP Internet
+
+Stalwart est le serveur SMTP de l’installation. Il peut fonctionner sur la même
+machine que PgMailCryP : réception, file durable, envoi, nouvelles tentatives et
+signature DKIM. Un relais ou un VPS n’est pas une dépendance obligatoire. La
+connexion Internet de la machine doit cependant permettre le transport choisi.
+
+## Configuration privée par installation
+
+Conserver ce profil hors du dépôt, dans un dossier privé. Chaque administrateur
+fournit son propre domaine et ses propres adresses :
+
+```json
+{
+  "version": 1,
+  "domain": "example.net",
+  "webOrigin": "https://mail.example.net",
+  "smtpHostname": "smtp.example.net",
+  "dkimSelector": "pgmailcryp-rsa-1",
+  "publicIPv4": "203.0.113.10",
+  "publicIPv6": null,
+  "outbound": { "mode": "direct" },
+  "cloudflare": { "zoneId": null }
+}
+```
+
+L’adresse ci-dessus est réservée à la documentation : la remplacer par l’adresse
+publique vérifiée de l’installation. Une adresse WAN privée, derrière une autre
+box, n’est pas une adresse à publier dans le DNS.
+
+```sh
+node infra/server/internet-profile.mjs plan \
+  --profile /CHEMIN_PRIVE/profile.json \
+  --dkim-key /CHEMIN_PRIVE/dkim/rsa.key > /CHEMIN_PRIVE/plan.json
+```
+
+Cette commande crée ou réutilise une clé DKIM RSA de 2048 bits, privée, et produit
+un **brouillon** DNS et Stalwart. Elle ne publie rien dans Cloudflare, ne modifie
+aucun routeur et n’active pas les routes Internet. La clé DKIM appartient au
+transport SMTP ; elle est distincte des clés privées OpenPGP des utilisateurs.
+Le plan contient seulement sa clé publique.
+
+Sur une installation de test du même domaine, la préparation Stalwart peut être
+vérifiée sans sélectionner la nouvelle route :
+
+```sh
+node infra/server/stalwart-internet.mjs stage \
+  --url http://127.0.0.1:18809 \
+  --credentials /CHEMIN/ETAT/stalwart-admin.json \
+  --profile /CHEMIN_PRIVE/profile.json \
+  --dkim-key /CHEMIN/ETAT/dkim/rsa.key
+```
+
+Cette étape crée la clé de signature dans Stalwart, prépare la route et sa
+politique TLS, et active la signature des messages authentifiés du domaine.
+Elle vérifie que la stratégie de routage reste inchangée et refuse de modifier
+une installation utilisant déjà la route Internet gérée. Elle ne publie aucun
+DNS et ne retire pas les restrictions de destinataires du pont de test.
+
+Le brouillon distingue les enregistrements préparables du MX et du SPF qui
+doivent attendre la vérification du transport. Pour un relais, le SPF doit être
+fourni par son opérateur : le programme ne devine aucun `include:`.
+
+## Accès réseau direct
+
+Pour recevoir directement du courrier, le port **TCP 25 public** doit parvenir
+à Stalwart. Une redirection du routeur vers un port fermé sur la machine ne
+suffit pas : il faut aussi un listener SMTP correctement configuré, le pare-feu
+de la machine et la publication Docker adaptés.
+
+Avec plusieurs routeurs, vérifier chaque traduction d’adresse. Par exemple,
+une box fournisseur peut attribuer une adresse WAN privée au routeur interne.
+Il faut alors vérifier le passage du port sur les deux appareils, ou utiliser
+un mode de connexion approprié fourni par l’opérateur. Ne pas activer une DMZ
+générale pour remplacer une redirection limitée au port nécessaire.
+
+L’envoi direct vers les MX des destinataires utilise également le TCP 25.
+L’ouverture d’un port entrant n’annule pas un filtrage sortant du fournisseur.
+Le port 587 sert à soumettre du courrier à un serveur qui le relaie ensuite ;
+sa disponibilité ne prouve pas que l’envoi direct est possible.
+
+Avant de publier le MX, vérifier depuis un réseau extérieur : réception SMTP,
+STARTTLS, refus du relais non authentifié vers un domaine tiers, destinataires
+autorisés et conservation des livraisons lors d’une indisponibilité du pont.
+Vérifier séparément l’envoi direct, le PTR et sa correspondance avec le nom
+SMTP. Un échec de connexion vers deux destinations indique un problème à
+diagnostiquer ; il ne prouve pas à lui seul quel équipement filtre le trafic.
+
+## Cloudflare et DNS mail
+
+Utiliser des noms différents pour le webmail et SMTP. Le nom ciblé par le MX
+doit avoir un A/AAAA en **DNS uniquement**, sans proxy HTTP Cloudflare. Un
+tunnel web ne transporte pas automatiquement le SMTP public d’autres MTA.
+
+Préparer :
+
+- A/AAAA du serveur SMTP, avec seulement les familles IP réellement joignables ;
+- MX du domaine vers ce nom SMTP, après contrôle du chemin entrant ;
+- une seule politique SPF, compatible avec toutes les sources d’envoi autorisées ;
+- TXT DKIM correspondant à la clé réellement utilisée par Stalwart ;
+- DMARC, initialement en observation, puis durci après vérification des résultats.
+
+Ne pas écraser un MX ou un SPF existant sans intégrer les services déjà utilisés.
+Le PTR se configure chez le fournisseur de l’adresse IP, pas dans la zone DNS
+Cloudflare ordinaire du domaine.
+
+## Relais facultatif
+
+Si la connexion ne permet pas l’envoi direct, le profil peut préparer une route
+de relais :
+
+```json
+{
+  "mode": "relay",
+  "relay": {
+    "host": "smtp.provider.example",
+    "port": 587,
+    "tls": "starttls",
+    "username": "COMPTE",
+    "passwordFile": "/etc/stalwart/relay-secret"
+  }
+}
+```
+
+Ce bloc remplace `outbound`. Le chemin du secret doit être accessible à Stalwart
+lors de l’application future du plan ; aucun mot de passe n’est incorporé au
+profil. Un relais d’envoi ne résout pas le chemin entrant. Les routes préparées
+gardent les messages locaux sur le pont authentifié et sélectionnent une
+politique TLS vérifiée pour les autres domaines, sans repli vers des certificats
+invalides ou vers du SMTP en clair. Cette politique peut différer la livraison
+vers un serveur incompatible ; les erreurs doivent rester visibles et durables.
+
+## État de cette tranche
+
+Le générateur, la préparation Stalwart et leurs contrôles sont disponibles.
+La préparation a été rejouée sur Stalwart 1.2.1 sans changer la clé ni la
+stratégie de routage. Une signature DKIM RSA-SHA256 réelle, son sélecteur et son
+empreinte de corps ont été vérifiés hors ligne après déchiffrement OpenPGP sur
+l’appareil. Le parcours navigateur signé avec pièce jointe continuait à passer.
+Le script de vérification explicite est `apps/web/e2e/staged-dkim.mjs` ; il utilise
+des messages et clés de comptes de test jetables, sans envoyer les clés privées
+OpenPGP au serveur.
+
+L’application automatique complète des plans,
+le raccordement Cloudflare et la vérification du réseau public restent à terminer.
+Les notifications transactionnelles du backend natif doivent également être
+raccordées avant une utilisation publique complète. Les restrictions de test
+du pont restent actives tant que le transport Internet n’a pas été validé.
+
+Sources : [Cloudflare — dépannage mail](https://developers.cloudflare.com/dns/troubleshooting/email-issues/),
+[ASUS — redirection et NAT](https://www.asus.com/us/support/faq/1037906/),
+[Stalwart — routage](https://stalw.art/docs/mta/outbound/routing/),
+[Stalwart — DKIM](https://stalw.art/docs/mta/authentication/dkim/sign/).
