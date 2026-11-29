@@ -47,3 +47,27 @@ test('plaintext submission is restricted to loopback with a real secret', () => 
   assert.throws(() => createStalwartTransport({ user: 'u@example.test', password: 'short' }), /credentials/);
   createStalwartTransport({ user: 'u@example.test', password: 'p'.repeat(40) }).close();
 });
+
+test('real SMTP submission authenticates on loopback, strips Bcc and maps server rejections', async () => {
+  const { SMTPServer } = await import('smtp-server');
+  const password = 'p'.repeat(40), received = [];
+  const server = new SMTPServer({
+    authOptional: false, allowInsecureAuth: true, disabledCommands: ['STARTTLS'], logger: false,
+    onAuth(auth, _session, callback) { callback(auth.username === 'pgmailcryp-transport@example.test' && auth.password === password ? null : new Error('denied'), { user: auth.username }); },
+    onRcptTo(address, _session, callback) { callback(address.address.startsWith('refused@') ? Object.assign(new Error('no such user secret'), { responseCode: 550 }) : null); },
+    onData(stream, session, callback) { const chunks = []; stream.on('data', (chunk) => chunks.push(chunk)); stream.on('end', () => { received.push({ envelope: session.envelope, raw: Buffer.concat(chunks).toString() }); callback(); }); },
+  });
+  await new Promise((accept) => server.listen(0, '127.0.0.1', accept));
+  const transport = createStalwartTransport({ port: server.server.address().port, user: 'pgmailcryp-transport@example.test', password, name: 'pgmailcryp.example.test' });
+  try {
+    const sender = createSmtpEmailSender({ transport, domain: 'example.test' });
+    const result = await sender.send({ from: 'noreply@example.test', to: ['owner@external.test'], bcc: 'hidden@external.test', subject: 'Réinitialisation', text: 'Lien', html: '<p>Lien</p>' });
+    assert.match(result.messageId, /@/);
+    assert.deepEqual(received[0].envelope.rcptTo.map((item) => item.address), ['owner@external.test', 'hidden@external.test']);
+    assert.ok(!/^bcc:/im.test(received[0].raw)); assert.match(received[0].raw, /^Subject: =\?UTF-8\?/m);
+    await assert.rejects(sender.send({ from: 'noreply@example.test', to: 'refused@external.test', subject: 's', text: 't' }), (e) => /^SMTP 550/.test(e.message) && !e.message.includes('secret'));
+    const wrong = createSmtpEmailSender({ transport: createStalwartTransport({ port: server.server.address().port, user: 'pgmailcryp-transport@example.test', password: 'q'.repeat(40) }), domain: 'example.test' });
+    await assert.rejects(wrong.send({ from: 'noreply@example.test', to: 'owner@external.test', subject: 's', text: 't' }), /^Error: SMTP 5|SMTP 5/);
+    assert.equal(received.length, 1);
+  } finally { transport.close(); await new Promise((accept) => server.close(accept)); }
+});

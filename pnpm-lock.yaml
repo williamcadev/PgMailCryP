@@ -157,6 +157,9 @@ importers:
       esbuild:
         specifier: 0.25.12
         version: 0.25.12
+      smtp-server:
+        specifier: 3.21.7
+        version: 3.21.7
 
   apps/web:
     dependencies:
