@@ -86,6 +86,94 @@ Vérifier séparément l’envoi direct, le PTR et sa correspondance avec le nom
 SMTP. Un échec de connexion vers deux destinations indique un problème à
 diagnostiquer ; il ne prouve pas à lui seul quel équipement filtre le trafic.
 
+### Tunnel SMTP pour une connexion résidentielle filtrée
+
+`infra/server/smtp-tunnel.mjs` configure un tunnel **réseau IPv4** dédié au SMTP.
+Il ne lance aucun serveur de courrier sur le VPS et ne termine pas TLS. Le côté
+`edge` conserve les adresses sources en DNAT et traduit seulement le SMTP sortant
+vers son IP publique. Le côté `origin` utilise une table de routage séparée pour
+le TCP 25 et les réponses provenant de son adresse WireGuard. Une route
+inaccessible de secours et un filtre de sortie restent en place si l'interface
+disparaît. Le filtre couvre aussi les tentatives TCP 25 en IPv6 ; ne publier
+aucun AAAA SMTP avant d'avoir configuré et testé un transport IPv6 complet.
+
+Le tunnel SMTP ne donne aucun accès au webmail. Celui-ci nécessite une interface
+VPN distincte et sa propre politique d'accès. Les deux pairs refusent les
+nouveaux échanges WireGuard qui ne correspondent pas au transport SMTP autorisé.
+Aucune redirection de port résidentielle n'est nécessaire : le côté origin
+initie la connexion UDP et maintient le passage NAT toutes les 25 secondes.
+
+Générer une clé **sur chaque machine** ; seule la clé publique est affichée :
+
+```sh
+node infra/server/smtp-tunnel.mjs keygen --key-file /CHEMIN_PRIVE/smtp.key
+```
+
+Profil privé d'exemple pour le VPS, détenu par l'utilisateur qui exécutera la
+commande, avec permissions `600` :
+
+```json
+{
+  "version": 1,
+  "role": "edge",
+  "publicIPv4": "203.0.113.10",
+  "publicInterface": "ens3",
+  "edgeAddress": "10.253.25.1",
+  "originAddress": "10.253.25.2",
+  "port": 51820,
+  "peerPublicKey": "REMPLACER_PAR_LA_CLE_PUBLIQUE_ORIGIN"
+}
+```
+
+Pour origin, utiliser `role: "origin"`, la clé publique du VPS, et omettre
+`publicInterface`. Adapter les adresses à chaque installation. Examiner le
+résultat de `plan --profile /CHEMIN_PRIVE/tunnel.json` avant d'exécuter `up`.
+Les dépendances Linux sont Node, `iproute2`, `nftables` et `wireguard-tools`.
+La commande vérifie les sysctls attendus sans les modifier globalement :
+`net.ipv4.conf.all.rp_filter=0`, `net.ipv4.conf.default.rp_filter=0` et, sur le
+VPS seulement, `net.ipv4.ip_forward=1`.
+
+```sh
+sudo node infra/server/smtp-tunnel.mjs up \
+  --profile /CHEMIN_PRIVE/tunnel.json --key-file /CHEMIN_PRIVE/smtp.key
+```
+
+**Le côté origin doit impérativement s'exécuter dans l'espace réseau Docker de
+l'application**, avec `--application-namespace` et les capacités réseau nécessaires,
+pas sur le réseau principal du serveur hébergeant d'autres services. Ne pas
+exécuter les deux rôles sur la même machine ou dans le même espace réseau. Les
+priorités 11825/11826, la table 51825 et l'interface `pgsmtp0` sont réservées à
+ce composant. Une priorité occupée par une règle différente est refusée.
+
+Les tables nftables `pgmailcryp_smtp` et `pgmailcryp_smtp_nat` appartiennent à ce
+composant. Leur remplacement est transactionnel ; aucune table tierce n'est
+supprimée. Le pare-feu général du VPS doit encore autoriser explicitement UDP
+51820 et TCP 25, préserver SSH et refuser les autres services non souhaités.
+Le serveur Stalwart doit écouter sur 25 avec TLS et le hook RCPT obligatoire
+avant d'accepter le trafic réel. Ne pas publier le MX à cette étape.
+
+La commande `up` est une brique de configuration, **pas encore l'installateur
+complet** : démarrage persistant, déploiement groupé du sidecar, certificats,
+configuration Stalwart Internet, DNS/PTR et tests depuis Internet restent à
+intégrer. Ne pas utiliser un `wg-quick down` qui efface le coupe-circuit.
+
+Validation reproductible sur un moteur Docker Linux avec WireGuard disponible :
+
+```sh
+docker build -f infra/server/tunnel-test.Dockerfile \
+  -t pgmailcryp-smtp-tunnel-validation .
+node infra/server/smtp-tunnel.integration.mjs
+```
+
+Le test crée trois conteneurs dans un réseau interne jetable, sans port publié.
+Il vérifie le STARTTLS réel et le certificat inchangé, la conservation de l'IP
+source, le SNAT sortant, le refus du webmail, les réexécutions idempotentes,
+la conservation d'une table de pare-feu tierce, la disparition de l'interface,
+la perte accidentelle des règles de routage et la reprise après reconfiguration.
+Il ne transporte aucun vrai message ni donnée utilisateur et nettoie ses
+conteneurs et son réseau après succès ou échec. Cela ne prouve pas l'ouverture
+du port 25 chez un hébergeur réel ni la délivrabilité Internet.
+
 ### Validation des destinataires avant acceptation
 
 L'application fournit `POST /ingress/stalwart/recipient`, un endpoint privé
