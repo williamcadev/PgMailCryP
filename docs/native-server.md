@@ -15,7 +15,7 @@ existants ; il n’est pas automatiquement converti.
   d'un filtrage SMTP du fournisseur Internet, point d'accès réseau externe par
   WireGuard, avec IP publique, port 25 entrant/sortant et PTR vérifiés. Ce point
   d'accès ne doit pas terminer TLS SMTP ni devenir un serveur de boîtes mail.
-- Webmail uniquement par VPN ; aucun proxy web ou transport de courriels
+- Webmail privé, par Tor avec clé d'accès ou par VPN ; aucun proxy web ou transport de courriels
   Cloudflare. DNS Cloudflare possible. Journaux minimaux sans contenu de mail
   ni secrets, contenus distants bloqués par défaut.
 - Installation et configuration des composants automatisées, suivies de tests
@@ -25,6 +25,124 @@ existants ; il n’est pas automatiquement converti.
 Les clés TLS, DKIM et WireGuard nécessaires aux serveurs sont distinctes des
 clés privées OpenPGP. Ce contrat ne promet pas l'invisibilité des métadonnées
 SMTP ni la confidentialité rétroactive d'un courriel reçu sans OpenPGP.
+
+## Accès au webmail par Tor
+
+`--web-access tor` crée une adresse `.onion` propre à l'installation. Aucun
+compte ou enregistrement Cloudflare, port web, certificat web ou VPN n'est
+nécessaire. Le SMTP garde séparément son transport, son DNS et son certificat.
+
+```sh
+node infra/server/install.mjs --domain VOTRE_DOMAINE --state STATE --web-access tor
+```
+
+Tor joint l'application par un socket Unix privé. Il est sur un réseau Docker
+séparé, sans accès à Stalwart, au tunnel SMTP ou aux ports de l'application. Il
+tourne sans privilège, sans SOCKS ni port de contrôle. Les routes d'ingress
+SMTP sont refusées sur ce socket et restent réservées au loopback.
+
+L'adresse seule ne suffit pas : Tor exige une **clé d'accès** x25519. Le
+conteneur Tor ne reçoit que sa moitié publique et refuse de démarrer sans elle.
+L'installateur vérifie l'adresse par le réseau Tor avec deux clients : celui qui
+a la clé doit ouvrir `/login`, et l'autre doit être refusé précisément faute
+d'autorisation. Si l'adresse répond sans clé, l'installateur arrête Tor.
+
+Pour ouvrir le webmail :
+
+1. Installer [Tor Browser](https://www.torproject.org/download/).
+2. Sur le serveur, lire `STATE/tor/client/access-key.txt`. Ne pas partager ce fichier.
+3. Ouvrir l'adresse de `STATE/setup-url.txt` et saisir la clé demandée. La
+   mémoriser dans Tor Browser évite de la ressaisir à chaque session.
+4. Utiliser le niveau de sécurité **Standard** : le chiffrement OpenPGP se fait
+   en JavaScript. Les autres niveaux ne sont pas validés.
+
+Tor Browser désactive les passkeys. En mode Tor seulement, les administrateurs
+se connectent avec mot de passe et TOTP, sans passkey. Le TOTP reste
+obligatoire ; conserver ses codes de secours. Les visiteurs Tor partagent la
+même limite de tentatives, car leur adresse IP est inconnue.
+
+### Une clé d'accès Tor par personne
+
+La clé de `access-key.txt` est celle de l'administrateur ; ne pas la partager.
+Chaque autre personne reçoit sa propre clé, que l'on peut retirer seule :
+
+```sh
+node infra/server/tor-access.mjs add NOM --state STATE
+node infra/server/tor-access.mjs list --state STATE
+node infra/server/tor-access.mjs revoke NOM --state STATE
+```
+
+`NOM` est une étiquette locale (minuscules, chiffres, tirets), jamais montrée
+aux visiteurs. La clé est écrite dans `STATE/tor/client/NOM.key` et n'est jamais
+affichée ; la remettre par un canal privé. Chaque ajout ou retrait redémarre Tor,
+ce qui change aussi ses points d'introduction : une personne retirée ne peut plus
+réutiliser ceux qu'elle connaissait. La commande vérifie ensuite par le réseau Tor
+que la nouvelle clé ouvre `/login`, ou que la clé retirée est refusée. Retirer une
+clé ne supprime pas le compte webmail de la personne. La clé de l'administrateur
+ne peut pas être retirée, pour qu'au moins un client autorisé protège toujours
+l'adresse.
+
+**Tor Browser efface la clé OpenPGP, les contacts et les copies locales à sa
+fermeture.** Enregistrer la clé privée chiffrée hors du navigateur et la
+réimporter à chaque session. En mode Tor, l'interface bloque la publication de
+la clé jusqu'à son export et sa confirmation. Elle ne peut pas vérifier que le
+fichier a été conservé.
+
+Pour une installation existante, ajouter `--backup-output` et `--recovery-key`.
+Le passage à Tor est refusé s'il existe un utilisateur, car un changement
+d'adresse séparerait les appareils de leurs clés. Le retour au VPN exige une
+installation distincte. Un nouveau lancement conserve l'adresse et la clé.
+
+La sauvegarde chiffrée contient l'identité `.onion`, la clé d'accès et
+l'identifiant de l'image Tor (pas l'image elle-même). Une restauration garde la
+même adresse : ne jamais démarrer la copie en même temps que l'original. Toute
+personne qui obtient `STATE/tor` peut usurper l'adresse.
+
+### Comptes et inscriptions
+
+Aucun compte ne demande d'adresse courriel. À la création, le serveur tire au
+hasard un **identifiant** de 10 caractères (lettres et chiffres sans `l`, `o`, `0`,
+`1`). Il sert à la connexion et devient l'adresse `identifiant@domaine`. La
+personne choisit seulement un **pseudo** et un mot de passe d'au moins
+12 caractères. Le pseudo est placé dans les en-têtes chiffrés du message : seuls
+les destinataires le voient, pas les serveurs SMTP.
+
+Il n'existe aucune réinitialisation par courriel : l'identifiant s'affiche une
+seule fois, et le mot de passe doit être conservé dans un gestionnaire. Le TOTP
+reste obligatoire pour l'administrateur et ses codes de secours remplacent
+l'application d'authentification.
+
+Pour partager le serveur, ouvrir les inscriptions :
+
+```sh
+node infra/server/install.mjs --domain VOTRE_DOMAINE --state STATE --registration open
+```
+
+La page `/inscription` apparaît alors, avec un lien depuis la connexion.
+`--registration closed` la retire ; c'est la valeur par défaut. En mode Tor, il
+faut aussi remettre à chaque personne sa propre clé d'accès
+(`tor-access.mjs add`). Tous les visiteurs
+Tor partagent la même adresse : la limite est donc globale, 10 comptes par heure.
+Les nouveaux comptes sont des membres simples, sans accès à l'administration.
+Comme l'envoi externe n'accepte que du PGP/MIME, un membre ne peut écrire qu'aux
+personnes dont il possède la clé publique.
+
+Par défaut, un membre écrit **seulement aux adresses internes** du serveur.
+L'administrateur peut ouvrir l'envoi vers d'autres serveurs, par exemple
+d'autres serveurs PgMailCryP, dans *Administration → Installation → Envoi des
+membres*. Le serveur applique ce choix à l'envoi, aux relances et aux messages
+encore en file : refermer l'envoi bloque aussi ce qui n'est pas encore parti.
+L'administrateur n'est jamais limité. L'envoi externe exige en plus
+`--smtp-send on`. Tous les messages externes partent du domaine du serveur : un
+membre qui abuse peut nuire à sa réputation.
+
+Tor masque l'adresse IP du visiteur au serveur et celle du serveur au visiteur.
+Il ne rend pas anonymes le domaine, le SMTP ou le VPS, et ne masque pas les
+métadonnées des courriels. Le serveur fournit toujours le code web.
+
+`apps/web/e2e/tor-access.mjs` teste le parcours complet sur une installation
+jetable vide. Il utilise Firefox avec les réglages `.onion` de Tor Browser, pas
+Tor Browser lui-même.
 
 ## Préparation de l'accès VPN
 
@@ -104,7 +222,8 @@ la validation du parcours Internet complet.
 ## Préparation de la réception SMTP Internet
 
 Le module `infra/server/stalwart-inbound.mjs` prépare le listener SMTP sur
-l'adresse privée du tunnel. Il exige un certificat publiquement reconnu et
+l'adresse privée du tunnel (mode VPS) ou dans l'espace réseau du conteneur,
+publié sur la seule adresse choisie du serveur (mode direct). Il exige un certificat publiquement reconnu et
 un contrôle réel du hook authentifié des destinataires avant de modifier
 Stalwart. Le TLS se termine dans Stalwart. Les connexions sans STARTTLS ne
 peuvent pas dépasser MAIL FROM ; certains anciens expéditeurs sans TLS ne
@@ -114,9 +233,10 @@ Seules les adresses actives du domaine possédant une clé OpenPGP utilisable
 sont acceptées. Une clé manquante ou un hook indisponible produit un refus
 temporaire ; les inconnus et le relais vers d'autres domaines sont refusés.
 L'identifiant du certificat est conservé dans un fichier privé pour permettre
-son renouvellement sans créer de doublon. Ce module ne renouvelle pas lui-même
+son renouvellement sans créer de doublon. Ce module n'obtient pas lui-même
 les certificats, ne choisit pas le transport sortant et ne publie pas de MX.
-Son raccordement à l'installateur reste à terminer avant une activation gérée.
+L'installateur l'utilise avec `--smtp-receive on`, puis contrôle le vrai serveur :
+voir [l'ouverture de la réception](internet-smtp.md#ouvrir-ou-fermer-la-réception).
 
 Le test explicite `infra/server/stalwart-inbound.integration.mjs` utilise une
 installation jetable et des images locales immuables. Il exige les variables
@@ -131,8 +251,9 @@ n'envoie aucun DATA et ne remplace pas une livraison Internet complète.
 
 ## Limites actuelles
 
-- Installation isolée : HTTP ou HTTPS sur une adresse locale, aucun SMTP public ni DNS
-  configuré, destinataires limités au domaine de test.
+- Par défaut : HTTP ou HTTPS sur une adresse locale, aucun SMTP public ni DNS
+  configuré. La réception SMTP est activable explicitement ; les envois de
+  l'application restent limités au domaine de l'installation.
 - Sauvegarde/restauration groupée disponible : voir
   [la procédure de récupération](backup-restore.md). Les images Docker doivent
   être conservées séparément pour une reprise sur une autre machine.

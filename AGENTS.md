@@ -11,18 +11,40 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
   Server TLS, DKIM and WireGuard keys are distinct server credentials.
 - Keep Stalwart, the application, durable mail queues and final message storage
   on the installation's own server. For this installation that server is Lenovo.
-- Work around ISP SMTP filtering through a network tunnel to an external public
-  IP with bidirectional TCP 25 and configurable PTR. WireGuard carries SMTP;
+- The installer offers two Internet SMTP transports, chosen explicitly by each
+  administrator: direct (the user's router forwards TCP 25 and the ISP allows it
+  both ways) or an external VPS when port 25 cannot or should not be opened.
+  Keep both supported. Measure outgoing TCP 25 before accepting direct mode and
+  never infer incoming reachability from it. This installation uses the VPS.
+- The VPS mode is a network tunnel to an external public IP with bidirectional
+  TCP 25 and configurable PTR. WireGuard carries SMTP;
   SMTP TLS terminates at Stalwart on the installation server, not at an email
   gateway or reverse proxy on the external host.
-- Webmail access is VPN-only. Do not expose the webmail through Cloudflare
-  Workers, Cloudflare Tunnel or an HTTP reverse proxy. Cloudflare may be used
-  for DNS only. Preserve local authenticated SMTP ingress and health probes.
+- Webmail access is private, through exactly one selected mode. This
+  installation uses a Tor v3 onion service with mandatory client authorization;
+  VPN-only HTTPS remains supported for other installations. Tor mode publishes
+  no web port or web DNS record: Tor reaches the application through a private
+  Unix socket. Never start an onion service without authorized clients. Do not
+  expose the webmail through Cloudflare Workers, Cloudflare Tunnel or an HTTP
+  reverse proxy. Cloudflare may be used for DNS only. Preserve local
+  authenticated SMTP ingress and health probes.
+- Bundled accounts never collect an email address. The server draws a random
+  identifier that is both the login and the mailbox (`<id>@<domain>`); the user
+  chooses only a pseudo, carried in the encrypted protected headers, never the
+  public SMTP envelope. Self-registration exists only when the installer opens
+  it (`--registration open`); this installation shares its server that way.
+  Members write only to the server's own addresses until the administrator
+  opens external sending (organization setting, enforced at send, retry and
+  delivery); administrators are never restricted.
+- Elevated accounts require password, TOTP and a passkey. Only Tor mode, where
+  Tor Browser disables passkeys, accepts password and TOTP without a passkey;
+  TOTP stays mandatory. Tor Browser erases device storage on exit, so require a
+  confirmed encrypted OpenPGP key export before publishing a key in Tor mode.
 - Minimize routing logs, never log bodies or credentials, and keep remote mail
   content blocked by default. Retain durable, sanitized failure diagnostics.
 - The installer must configure and verify the selected components together.
   Do not call a local-only mail test a functional Internet release. Verify real
-  incoming/outgoing SMTP, VPN web access, relay denial, outage recovery and
+  incoming/outgoing SMTP, the selected Tor or VPN web access, relay denial, outage recovery and
   device-side decryption before declaring the version functional.
 
 Existing Cloudflare and relay implementations remain legacy capabilities;

@@ -65,8 +65,9 @@ contrats de stockage/transport sont détaillés dans [la documentation technique
 
 Le parcours retenu pour la première version fonctionnelle garde Stalwart et les
 données sur le serveur de l'installation. L'envoi est chiffré OpenPGP sur
-l'appareil, les clés privées restent sur les appareils, et le webmail doit être
-accessible uniquement par VPN. Si le fournisseur Internet filtre le SMTP, un
+l'appareil, les clés privées restent sur les appareils, et le webmail reste
+privé : [par Tor avec une clé d'accès](docs/native-server.md#accès-au-webmail-par-tor)
+ou par VPN. Si le fournisseur Internet filtre le SMTP, un
 tunnel WireGuard vers une IP publique autorisant le port 25 transportera les
 connexions ; TLS SMTP devra se terminer sur Stalwart, pas sur une passerelle
 courriel externe. Cloudflare peut fournir le DNS, sans transporter les
@@ -97,6 +98,11 @@ OpenPGP restent à sauvegarder séparément sur les appareils.
 Le serveur natif propose aussi [HTTPS intégré](docs/https.md) : certificat local
 pour les essais sans DNS, ou certificat fourni pour le domaine de l’installation.
 L’accès public et le SMTP Internet restent à activer séparément.
+L'installateur propose deux transports : **port 25 redirigé par la box**, ou
+**VPS externe par WireGuard** si ce port ne peut pas être ouvert. Il mesure
+d'abord le port 25 sortant ; l'activation reste une étape séparée. L'envoi
+externe, fermé par défaut, exige un DNS vérifié et n'accepte que des messages
+OpenPGP (`--smtp-send prepare`, puis `on`).
 La [préparation SMTP Internet](docs/internet-smtp.md) utilise un profil privé par
 installation et produit un plan DNS et Stalwart avant toute activation.
 
@@ -117,7 +123,8 @@ d’état. Sur une installation vide, ce lien ouvre l’écran PgMailCryP : nom,
 adresse de connexion externe, mot de passe et première adresse de messagerie.
 Le domaine vient de la configuration de l’installateur, sans appel Cloudflare.
 Après connexion, la double authentification et une passkey restent obligatoires
-pour l’administrateur. L’écran d’installation indique ensuite l’état du transport
+pour l’administrateur ; en mode Tor, la passkey n’est pas disponible et le TOTP
+reste obligatoire. L’écran d’installation indique ensuite l’état du transport
 et conduit à la création de la clé OpenPGP **sur l’appareil**.
 
 L’option facultative `--test-accounts` crée plutôt Alice et Bob pour les tests
