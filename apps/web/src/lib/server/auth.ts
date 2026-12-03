@@ -30,6 +30,11 @@ import { dev } from "$app/env";
 import { renderEmail } from "./email";
 import { kvSecondaryStorage } from "./auth/kv-secondary-storage.js";
 import { MAX_DEVICE_SESSIONS } from "$lib/auth-limits.js";
+import { pgpSignIn } from "./auth/pgp-sign-in.js";
+
+/** Bundled PgMailCryP: the OpenPGP key replaces the password. Set by the
+ * native server before the application loads. */
+const BUNDLED = typeof process !== "undefined" && !!process.env?.PGMAILCRYP_INSTALL_MODE;
 
 // Instance roles (admin plugin). Separate from org membership roles
 // (owner/admin/member), which the organization plugin manages per-membership.
@@ -65,6 +70,8 @@ async function assertNotServedDomain(
 }
 
 function buildAuth(db?: DrizzleD1Database<typeof schema>, kv?: KVNamespace) {
+  // Passwordless TOTP enrolment only where no password exists at all.
+  const twoFactorPlugin = twoFactor({ allowPasswordless: BUNDLED });
   return betterAuth({
     // Cloudflare KV as a fast, edge-local read cache in front of D1. D1 stays the
     // source of truth (storeSessionInDatabase / verification.storeInDatabase
@@ -340,7 +347,8 @@ function buildAuth(db?: DrizzleD1Database<typeof schema>, kv?: KVNamespace) {
       // the cap the plugin silently stops tracking sessions).
       multiSession({ maximumSessions: MAX_DEVICE_SESSIONS }),
       lastLoginMethod(),
-      twoFactor(),
+      twoFactorPlugin,
+      pgpSignIn({ db, twoFactorAfter: twoFactorPlugin.hooks.after[0].handler, passwordSignIn: () => !BUNDLED }),
       // No TOTP after passkey login: a passkey is already two factors.
       passkey(),
       sveltekitCookies(getRequestEvent),

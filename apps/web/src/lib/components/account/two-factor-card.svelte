@@ -22,6 +22,15 @@
 	import { renderSVG } from 'uqr';
 
 	let { enabled, email }: { enabled: boolean; email: string } = $props();
+	// Bundled PgMailCryP accounts have no password (their OpenPGP key signs
+	// them in), so the server does not ask for one; show the field only to
+	// accounts that still have a credential.
+	let hasPassword = $state(true);
+	$effect(() => {
+		void authClient.listAccounts().then(({ data }) => {
+			if (data) hasPassword = data.some((account) => account.providerId === 'credential');
+		}).catch(() => {});
+	});
 	let showEnroll = $state(false);
 	let totpPassword = $state('');
 	let totpUri = $state('');
@@ -115,7 +124,7 @@
 		e.preventDefault();
 		totpLoading = true;
 		const issuer = `PgMailCryP: ${email}`;
-		const { data: res, error } = await authClient.twoFactor.enable({ password: totpPassword, issuer });
+		const { data: res, error } = await authClient.twoFactor.enable({ ...(hasPassword ? { password: totpPassword } : {}), issuer });
 		totpLoading = false;
 		if (error) {
 			toast.error(error.message ?? 'Could not start 2FA enrollment.');
@@ -167,9 +176,7 @@
 	async function regenerateBackupCodes(e: SubmitEvent) {
 		e.preventDefault();
 		regenLoading = true;
-		const { data: res, error } = await authClient.twoFactor.generateBackupCodes({
-			password: regenPassword
-		});
+		const { data: res, error } = await authClient.twoFactor.generateBackupCodes(hasPassword ? { password: regenPassword } : {});
 		regenLoading = false;
 		if (error) {
 			toast.error(error.message ?? 'Could not regenerate backup codes.');
@@ -298,6 +305,7 @@
 				</div>
 			{:else if showRegen}
 				<form onsubmit={regenerateBackupCodes} class="flex flex-col gap-3">
+					{#if hasPassword}
 					<Field.Field>
 						<Field.Label>Confirm your password</Field.Label>
 						<InputGroup>
@@ -313,6 +321,7 @@
 							</InputGroupAddon>
 						</InputGroup>
 					</Field.Field>
+					{/if}
 					<p class="text-muted-foreground text-xs">
 						Regenerating invalidates all existing backup codes.
 					</p>
@@ -452,6 +461,7 @@
 			{/each}
 		{:else if showEnroll}
 			<form onsubmit={enableTotp} class="flex flex-col gap-3">
+				{#if hasPassword}
 				<Field.Field>
 					<Field.Label>Confirm your password</Field.Label>
 					<InputGroup>
@@ -467,6 +477,7 @@
 						</InputGroupAddon>
 					</InputGroup>
 				</Field.Field>
+				{/if}
 				<Button type="submit" class="self-start" disabled={totpLoading}>
 					{#if totpLoading}<Spinner class="mr-1" />{/if}
 					Enable 2FA

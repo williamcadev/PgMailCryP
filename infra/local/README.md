@@ -21,8 +21,9 @@ L’installateur écrit un lien de premier démarrage dans `setup-url.txt` (0600
 Ouvrir ce lien via le tunnel SSH. Sur une installation vide, l’écran crée le
 premier administrateur, une organisation de routage **local** et sa boîte
 personnelle. Le domaine est celui fourni à l’installateur. Aucune vérification
-DNS publique ni aucun appel Cloudflare n’est effectué. L’adresse de connexion
-administrateur doit être extérieure au domaine et à ses sous-domaines.
+DNS publique ni aucun appel Cloudflare n’est effectué. Aucun mot de passe : le
+navigateur crée la clé OpenPGP du compte, exige sa sauvegarde chiffrée, et la
+connexion se fait par identifiant et phrase de passe de cette clé.
 
 Après connexion, le parcours de sécurité existant exige TOTP **et** une passkey.
 Il conduit ensuite à `/admin/installation`, qui vérifie le pont authentifié et
@@ -30,9 +31,9 @@ l’authentification SMTP de Stalwart, puis propose de configurer la clé de la 
 sur l’appareil. La sonde n’envoie aucun courriel et n’expose aucun secret SMTP.
 
 `--test-accounts` crée facultativement Alice et Bob dans une installation vide,
-pour le scénario automatisé. Leurs mots de passe aléatoires sont dans
-`test-accounts.json` (0600). Aucun administrateur ni aucune clé OpenPGP n’est
-créé par cette option. Des comptes existants verrouillent toujours le premier
+pour le scénario automatisé, sans mot de passe : chacun reçoit une clé OpenPGP
+publiée. Leurs clés privées protégées et phrases de passe aléatoires sont dans
+`test-accounts.json` (0600). Aucun administrateur n’est créé par cette option. Des comptes existants verrouillent toujours le premier
 démarrage : ils ne sont jamais remplacés ou élevés automatiquement. Le parcours
 Doota initial reste disponible sur les installations non groupées.
 
@@ -120,8 +121,7 @@ node apps/web/e2e/installation.mjs
 ```
 
 Le fichier JSON privé fournit `url` (localhost via tunnel), `domain`, `token`
-(SETUP_TOKEN), `email` (administrateur externe synthétique) et `password`.
-Le test crée réellement cet administrateur et sa boîte `owner@domain` : il ne
+(SETUP_TOKEN). Le test crée réellement l’administrateur, sa clé et sa boîte : il ne
 supprime ni ne réinitialise les données après exécution. Il vérifie le blocage
 MFA et le verrouillage du setup, sans enrôler une passkey matérielle. Les secrets
 restent hors de Git. Une erreur de ressource limitée au favicon du service

@@ -17,10 +17,12 @@
 	import { page } from '$app/state';
 	import { loginAddress } from '$lib/shared/account-id';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
-	import { unlockAtLogin } from '$lib/client/pgp-session.svelte';
+	import UserIcon from '@lucide/svelte/icons/user-round';
+	import { keepSignedInKey, openSigningKey, signInWithKey, type OpenedKey } from '$lib/client/pgp-auth';
 
-	// Bundled PgMailCryP: sign in with the server-drawn identifier. Tor Browser
-	// has no passkeys and there is no email reset, so neither is offered.
+	// Bundled PgMailCryP: no password. The identifier names the account and the
+	// OpenPGP key, opened here with its passphrase, signs a server challenge.
+	// Tor Browser has no passkeys and there is no email reset.
 	let { account = null }: { account?: { domain: string; registration: boolean; tor: boolean } | null } = $props();
 
 	let email = $state(page?.url.searchParams.get('email') ?? '');
@@ -33,10 +35,10 @@
 	let useBackup = $state(false);
 	let loading = $state(false);
 	let passkeyLoading = $state(false);
-	// Typed here only to open the OpenPGP key in this tab after sign-in. It is
-	// never part of the sign-in request and is cleared right after use.
+	// Opens the OpenPGP key in this tab only; never sent, cleared right after use.
 	let keyPassphrase = $state('');
 	let keyFile = $state<File | null>(null);
+	let opened: OpenedKey | null = null;
 
 	const shell = $derived(
 		step === 'credentials'
@@ -45,31 +47,27 @@
 					description: page.url.searchParams.has('add')
 						? 'Add another account to this device.'
 						: account
-							? `Connexion à ${account.domain}`
+							? 'Ton identifiant et la phrase de passe de ta clé.'
 							: 'Log in to your mailbox.'
 				}
 			: step === 'entering'
-				? { title: 'PgMailCryP', description: 'Signing you in…' }
+				? { title: 'PgMailCryP', description: account ? 'Connexion…' : 'Signing you in…' }
 				: {
-						title: 'Two-factor check',
+						title: account ? 'Double authentification' : 'Two-factor check',
 						description: useBackup
-							? 'Enter one of your backup codes.'
-							: 'Enter the 6-digit code from your authenticator app.'
+							? account ? 'Entre un de tes codes de secours.' : 'Enter one of your backup codes.'
+							: account ? 'Entre le code à 6 chiffres de ton application TOTP.' : 'Enter the 6-digit code from your authenticator app.'
 					}
 	);
 
 	async function openKey() {
-		if (!account || !keyPassphrase) return;
-		const passphrase = keyPassphrase, file = keyFile;
-		keyPassphrase = ''; keyFile = null;
+		const key = opened;
+		opened = null;
+		if (!key) return;
 		try {
-			const session = await authClient.getSession();
-			const userId = session.data?.user.id;
-			if (!userId) return;
-			const opened = await unlockAtLogin(userId, passphrase, file);
-			if (!opened) toast.warning(account.tor ? 'Connecté. Clé non ouverte : choisis ton fichier de sauvegarde de clé avec la phrase de passe.' : 'Connecté. Aucune clé de cet appareil ne correspond : ouvre « Clé de l’appareil ».');
+			if (!await keepSignedInKey(key)) toast.warning('Connecté, mais cette clé ne correspond à aucune boîte publiée.');
 		} catch {
-			toast.warning('Connecté, mais la phrase de passe n’ouvre pas la clé. Déverrouille-la depuis ta boîte.');
+			toast.warning('Connecté. Ouvre ta clé depuis ta boîte.');
 		}
 	}
 
@@ -87,13 +85,9 @@
 
 	async function loginPassword(e: SubmitEvent) {
 		e.preventDefault();
-		const address = account ? loginAddress(email, account.domain) : email;
-		if (!address) {
-			toast.error('Identifiant invalide : 10 caractères, lettres et chiffres.');
-			return;
-		}
+		if (account) return loginKey();
 		loading = true;
-		const { data, error } = await authClient.signIn.email({ email: address, password });
+		const { data, error } = await authClient.signIn.email({ email, password });
 		loading = false;
 		if (error) {
 			toast.error(error.message ?? 'Login failed.');
@@ -104,6 +98,31 @@
 			return;
 		}
 		await enter();
+	}
+
+	async function loginKey() {
+		const address = account ? loginAddress(email, account.domain) : null;
+		if (!address) {
+			toast.error('Identifiant invalide : 10 caractères, lettres et chiffres.');
+			return;
+		}
+		loading = true;
+		const passphrase = keyPassphrase;
+		keyPassphrase = '';
+		try {
+			opened = await openSigningKey(address, passphrase, keyFile);
+			const { twoFactor } = await signInWithKey(address, opened.key);
+			if (twoFactor) {
+				step = 'totp';
+				return;
+			}
+			await enter();
+		} catch (cause) {
+			opened = null;
+			toast.error(cause instanceof Error ? cause.message : 'Connexion impossible.');
+		} finally {
+			loading = false;
+		}
 	}
 
 	async function verifyCode(e: SubmitEvent) {
@@ -133,17 +152,17 @@
 	}
 </script>
 
-<AuthShell title={shell.title} description={shell.description}>
+<AuthShell title={shell.title} description={shell.description} logo={!!account}>
 	{#if step === 'entering'}
 		<div class="text-muted-foreground flex flex-col items-center gap-3 py-10 text-sm" role="status">
 			<Spinner class="size-6" />
-			<span>Loading your mailbox…</span>
+			<span>{account ? 'Ouverture de ta boîte…' : 'Loading your mailbox…'}</span>
 		</div>
 	{:else if step === 'credentials'}
 		<form onsubmit={loginPassword}>
 			<Field.Group>
+				{#if account}
 				<Field.Field>
-					{#if account}
 					<Field.Label>Identifiant</Field.Label>
 					<InputGroup>
 						<InputGroupInput
@@ -155,9 +174,45 @@
 							spellcheck="false"
 							autocomplete="username"
 						/>
-						<InputGroupAddon align="inline-end">@{account.domain}</InputGroupAddon>
+						<InputGroupAddon align="inline-start">
+							<UserIcon />
+						</InputGroupAddon>
 					</InputGroup>
-					{:else}
+				</Field.Field>
+				<Field.Field>
+					<Field.Label>Phrase de passe</Field.Label>
+					<InputGroup>
+						<InputGroupInput
+							type="password"
+							placeholder="Phrase de passe de ta clé OpenPGP"
+							bind:value={keyPassphrase}
+							required
+							autocomplete="off"
+							data-key-passphrase
+						/>
+						<InputGroupAddon align="inline-start">
+							<KeyRoundIcon />
+						</InputGroupAddon>
+					</InputGroup>
+					<Field.Description>
+						Elle ouvre ta clé dans ce navigateur et n’est jamais envoyée au serveur.
+					</Field.Description>
+				</Field.Field>
+				<Field.Field>
+					<Field.Label>Fichier de sauvegarde de ta clé{account.tor ? '' : ' (si elle n’est pas sur cet appareil)'}</Field.Label>
+					<input
+						class="text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1"
+						type="file"
+						accept=".asc,.pgp,.gpg,.key,text/plain"
+						aria-label="Fichier de sauvegarde de ta clé"
+						onchange={(event) => { keyFile = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }}
+					/>
+					{#if account.tor}
+					<Field.Description>Tor Browser efface ta clé à chaque fermeture : choisis le fichier exporté à la création du compte.</Field.Description>
+					{/if}
+				</Field.Field>
+				{:else}
+				<Field.Field>
 					<Field.Label>Email</Field.Label>
 					<InputGroup>
 						<InputGroupInput
@@ -172,7 +227,6 @@
 							<AtSignIcon />
 						</InputGroupAddon>
 					</InputGroup>
-					{/if}
 				</Field.Field>
 				<Field.Field>
 					<Field.Label>Password</Field.Label>
@@ -188,51 +242,17 @@
 							<Lock />
 						</InputGroupAddon>
 					</InputGroup>
-					{#if account}
-					<Field.Description>
-						Aucune réinitialisation par courriel. Les codes de secours remplacent l’application TOTP.
-					</Field.Description>
-					{:else}
 					<Field.Description>
 						<a href={resolve('/forgot-password')} class="underline underline-offset-4">
 							Forgot password?
 						</a>
-					</Field.Description>
-					{/if}
-				</Field.Field>
-				{#if account}
-				<Field.Field>
-					<Field.Label>Phrase de passe de ta clé OpenPGP</Field.Label>
-					<InputGroup>
-						<InputGroupInput
-							type="password"
-							placeholder="Facultatif : ouvre ta clé dès la connexion"
-							bind:value={keyPassphrase}
-							autocomplete="off"
-							data-key-passphrase
-						/>
-						<InputGroupAddon align="inline-start">
-							<KeyRoundIcon />
-						</InputGroupAddon>
-					</InputGroup>
-					{#if account.tor}
-					<input
-						class="text-xs"
-						type="file"
-						accept=".asc,.pgp,.gpg"
-						aria-label="Fichier de sauvegarde de ta clé"
-						onchange={(event) => { keyFile = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }}
-					/>
-					{/if}
-					<Field.Description>
-						Reste sur cet appareil : la phrase de passe n’est jamais envoyée au serveur.{account.tor ? ' Tor Browser efface ta clé à la fermeture : choisis aussi ton fichier de sauvegarde.' : ''}
 					</Field.Description>
 				</Field.Field>
 				{/if}
 				<Field.Field>
 					<Button class="w-full" type="submit" disabled={loading || passkeyLoading}>
 						{#if loading}<Spinner class="mr-1" />{/if}
-						{loading ? (account ? 'Vérification…' : 'Checking…') : account ? 'Se connecter' : 'Log in'}
+						{loading ? (account ? 'Signature avec ta clé…' : 'Checking…') : account ? 'Se connecter' : 'Log in'}
 					</Button>
 				</Field.Field>
 				{#if account?.registration}
@@ -241,7 +261,7 @@
 				</Field.Field>
 				{/if}
 				{#if !account?.tor}
-				<Field.Separator>Or</Field.Separator>
+				<Field.Separator>{account ? 'ou' : 'Or'}</Field.Separator>
 				<Field.Field>
 					<Button
 						class="w-full"
@@ -251,7 +271,7 @@
 						onclick={loginPasskey}
 					>
 						{#if passkeyLoading}<Spinner />{:else}<FingerprintIcon />{/if}
-						{passkeyLoading ? 'Waiting for your passkey…' : 'Log in with passkey'}
+						{passkeyLoading ? (account ? 'En attente de ta passkey…' : 'Waiting for your passkey…') : account ? 'Se connecter avec une passkey' : 'Log in with passkey'}
 					</Button>
 				</Field.Field>
 				{/if}
@@ -262,7 +282,7 @@
 			<Field.Group>
 				<Field.Field>
 					{#if useBackup}
-						<Field.Label>Backup code</Field.Label>
+						<Field.Label>{account ? 'Code de secours' : 'Backup code'}</Field.Label>
 						<Input
 							type="text"
 							inputmode="numeric"
@@ -271,7 +291,7 @@
 							autocomplete="one-time-code"
 						/>
 					{:else}
-						<Field.Label>Authenticator code</Field.Label>
+						<Field.Label>{account ? 'Code TOTP' : 'Authenticator code'}</Field.Label>
 						<InputOTP.Root maxlength={6} bind:value={code}>
 							{#snippet children({ cells })}
 								<InputOTP.Group>
@@ -286,7 +306,7 @@
 				<Field.Field>
 					<Button class="w-full" type="submit" disabled={loading}>
 						{#if loading}<Spinner class="mr-1" />{/if}
-						{loading ? 'Verifying…' : 'Verify'}
+						{loading ? (account ? 'Vérification…' : 'Verifying…') : account ? 'Vérifier' : 'Verify'}
 					</Button>
 				</Field.Field>
 				<Field.Field>
@@ -298,7 +318,7 @@
 							code = '';
 						}}
 					>
-						{useBackup ? 'Use authenticator code instead' : 'Lost your authenticator? Use a backup code'}
+						{useBackup ? (account ? 'Utiliser le code TOTP' : 'Use authenticator code instead') : account ? 'Application perdue ? Utilise un code de secours' : 'Lost your authenticator? Use a backup code'}
 					</Button>
 				</Field.Field>
 			</Field.Group>

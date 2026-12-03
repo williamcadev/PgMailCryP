@@ -24,17 +24,27 @@ try {
   assert.ok(response.headers()['cache-control'].includes('no-store'));
   assert.equal(response.headers()['referrer-policy'], 'no-referrer');
   await page.waitForFunction(() => document.body.innerText.includes('Configurer ta messagerie'));
-  assert.ok((await page.$eval('main', (main) => main.innerText)).includes(config.domain));
+  assert.ok(!(await page.$eval('main', (main) => main.innerText)).includes(config.domain), 'no domain on the setup form');
   assert.ok((await page.$eval('main', (main) => main.innerText)).includes('Stalwart joignable, authentification réussie.'));
   await page.screenshot({ path: '/tmp/pgmailcryp-installation.png', fullPage: true });
-  await fill('Nom', 'Installation test');
-  await fill('Adresse de connexion externe', config.email);
-  await fill('Mot de passe de connexion', config.password);
-  await fill('Ta première adresse de messagerie', 'owner');
-  await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Créer mon compte et ma boîte').click());
-  await page.waitForFunction(() => location.pathname === '/login', { timeout: 60_000 });
-  const status = await page.evaluate(async (config) => (await fetch('/api/auth/sign-in/email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: config.email, password: config.password }) })).status, config);
-  assert.equal(status, 200, 'real password login');
+  // No password anywhere: the browser generates the key, the passphrase protects it.
+  assert.equal(await page.$('input[autocomplete="current-password"]'), null);
+  const passphrase = `installation test ${Date.now()} phrase`;
+  await fill('Pseudo affiché', 'Installation test');
+  await fill('Phrase de passe', passphrase);
+  await fill('Confirme la phrase de passe', passphrase);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Continuer').click());
+  await page.waitForFunction(() => document.body.innerText.includes('Sauvegarde ta clé'), { timeout: 60_000 });
+  const blocked = await page.$eval('main', (main) => [...main.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Créer mon compte et ma boîte').disabled);
+  assert.ok(blocked, 'account creation waits for the key backup');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Télécharger la sauvegarde chiffrée').click());
+  await page.click('main input[type="checkbox"]');
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Créer mon compte et ma boîte').click());
+  await page.waitForSelector('[data-account-id]', { timeout: 60_000 });
+  const session = await page.evaluate(async () => (await (await fetch('/api/auth/get-session')).json())?.user?.email ?? null);
+  assert.match(session ?? '', /^[a-z2-9]{10}@/, 'signed in with the new key');
+  const password = await page.evaluate(async (email) => (await fetch('/api/auth/sign-in/email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'any-password-at-all' }) })).status, session);
+  assert.equal(password, 403, 'password sign-in is closed');
   await page.goto(`${base}/admin/installation`);
   assert.equal(new URL(page.url()).pathname, '/onboarding', 'MFA gate remains enforced before installation dashboard');
   const body = await page.$eval('body', (body) => body.innerText);
@@ -49,7 +59,7 @@ try {
   const applicationErrors = errors.filter((message) => !(message.includes('/favicon.svg') && message.toLowerCase().includes('service worker')));
   if (errors.length !== applicationErrors.length) console.warn('Known static favicon/service-worker fetch error observed; application assertions still required.');
   assert.deepEqual(applicationErrors, []);
-  console.log('PASS: private setup gate, authenticated Stalwart health, real form submission and password login, local domain provisioned, MFA gate preserved genesis locked and setup excluded from CacheStorage.');
+  console.log('PASS: private setup gate, authenticated Stalwart health, key generated in the browser, backup required, key sign-in and password sign-in refused, local domain provisioned, MFA gate preserved genesis locked and setup excluded from CacheStorage.');
 } catch (cause) {
   await writeFile('/tmp/pgmailcryp-installation-failure.txt', await page.$eval('body', (body) => body.innerText), { mode: 0o600 });
   console.error('Browser errors:', errors); throw cause;

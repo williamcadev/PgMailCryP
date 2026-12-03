@@ -3,11 +3,12 @@ import { redirect } from "@sveltejs/kit";
 import { and, eq, inArray } from "drizzle-orm";
 import * as schema from "@doota/db/schema";
 import { getAuthz } from "$lib/server/authz.js";
+import { bundledInstallation } from "$lib/server/installation";
 
 // Shared account context for every /account sub-page (Profile / Security / Mail /
 // Developer). The tab nav + the "second factor required" gate live in the layout,
 // so both need the user + passkeys here.
-export const load = async ({ locals }) => {
+export const load = async ({ locals, platform }) => {
   const user = locals.user;
   if (!user) redirect(302, "/login");
 
@@ -35,6 +36,8 @@ export const load = async ({ locals }) => {
   const createdAt = (user as { createdAt?: Date | number | string }).createdAt;
 
   return {
+    // Bundled PgMailCryP: no password and no email; the OpenPGP key signs in.
+    bundled: !!bundledInstallation(platform?.env),
     canDeveloper,
     user: {
       id: user.id,

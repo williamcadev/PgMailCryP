@@ -211,9 +211,12 @@ la reprise automatique et exige une récupération opérateur.
 Le domaine est routable **localement** : l’état `active` ne signifie pas que son
 DNS public est vérifié. Le nom de domaine n’est pas fourni par le formulaire,
 qui ne peut donc pas modifier le transport préconfiguré. L’adresse de connexion
-administrateur doit être extérieure au domaine installé et à ses sous-domaines.
-Le parcours impose ensuite TOTP et une passkey, sans contourner les contrôles
-existants. L’import historique en clair n’est pas proposé pendant ce démarrage.
+Il n’y a ni adresse externe ni mot de passe : le serveur réserve un identifiant
+tiré au hasard, le navigateur génère la clé OpenPGP de `<id>@<domaine>`, impose
+le téléchargement de sa sauvegarde chiffrée, puis signe le défi de réservation.
+Le compte n’est créé qu’avec cette clé publique vérifiée ; la connexion suivante
+signe un nouveau défi avec la même clé. Le parcours impose ensuite TOTP et une
+passkey (hors Tor), sans contourner les contrôles existants. L’import historique en clair n’est pas proposé pendant ce démarrage.
 
 Après cette protection, `/admin/installation` affiche le routage local, l’état du
 pont et de l’authentification SMTP Stalwart, puis les boîtes personnelles
@@ -231,8 +234,9 @@ restauration, les mises à jour de production et la reprise automatique d’un
 bootstrap interrompu restent des travaux distincts.
 
 Validation du premier démarrage : formulaire réel Firefox sur une instance vide,
-authentification SMTP Stalwart réussie, création du compte et de sa boîte,
-connexion par mot de passe, accès administrateur bloqué jusqu’aux facteurs
+authentification SMTP Stalwart réussie, clé générée dans le navigateur,
+sauvegarde exigée, création du compte et de sa boîte, connexion par signature
+de clé, connexion par mot de passe refusée, accès administrateur bloqué jusqu’aux facteurs
 requis, premier démarrage verrouillé après création et aucune page de setup ni
 jeton dans CacheStorage. L’enrôlement matériel de passkey n’est pas automatisé
 par ce test. Une erreur de chargement du favicon via le service worker existant

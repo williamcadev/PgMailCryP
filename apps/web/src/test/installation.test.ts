@@ -4,7 +4,9 @@ import { eq } from 'drizzle-orm';
 import * as schema from '@doota/db/schema';
 import { makeDb } from './mail-db';
 import { setRequestEvent } from './stubs/app-server';
-import { createBundledGenesis, createBundledMember, REGISTRATIONS_PER_HOUR } from '$lib/server/auth/escape-hatches';
+import * as openpgp from 'openpgp';
+import { completeBundledAccount, REGISTRATIONS_PER_HOUR, reserveBundledAccount } from '$lib/server/auth/escape-hatches';
+import { accountStatement } from '$lib/shared/pgp-proof';
 import { generateAccountId, isAccountId, loginAddress } from '$lib/shared/account-id';
 import { bundledInstallation, createInvitations, installationStatus, revokeInvitation, setMemberSend, transportHealth } from '$lib/server/installation';
 import { issueInvites, listInvites, MAX_ACTIVE_INVITES, normalizeInvite } from '$lib/server/auth/invitations';
@@ -13,13 +15,33 @@ import { invalidateDomainCache } from '@doota/db/org-domains';
 
 let db: any, adapter: any;
 const env = { PGMAILCRYP_INSTALL_MODE: 'isolated-local-test', PGMAILCRYP_DOMAIN: 'example.test', PGP_SMTP_RELAY_URL: 'http://127.0.0.1:8788/send', PGP_SMTP_RELAY_TOKEN: 'test-bridge-secret' };
-const input = () => ({ setupToken: 'test-setup-token', name: 'Admin', password: 'a-strong-test-password' });
-function event(environment: unknown = env) { setRequestEvent({ locals: { db, auth: { $context: Promise.resolve({ internalAdapter: adapter, password: { hash: async () => 'test-password-hash' } }) } }, platform: { env: environment } }); }
+const ORIGIN = 'http://pgmailcryp.test';
+const input = () => ({ setupToken: 'test-setup-token', name: 'Admin' });
+function event(environment: unknown = env) { setRequestEvent({ locals: { db, auth: { $context: Promise.resolve({ internalAdapter: adapter }) } }, platform: { env: environment }, request: new Request(`${ORIGIN}/`, { headers: { origin: ORIGIN } }) }); }
+
+/** The browser side: reserve, generate the key for the drawn address, sign, finish. */
+async function signedKey(reserved: { address: string; challenge: string }, address = reserved.address) {
+  const { privateKey } = await openpgp.generateKey({ type: 'curve25519', userIDs: [{ email: address }], format: 'object' });
+  const fingerprint = privateKey.getFingerprint().toUpperCase();
+  const text = accountStatement({ origin: ORIGIN, account: reserved.address, fingerprint, challenge: reserved.challenge });
+  const signature = await openpgp.sign({ message: await openpgp.createMessage({ text }), signingKeys: privateKey, detached: true }) as string;
+  return { privateKey, fingerprint, publicKeyArmored: privateKey.toPublic().armor(), signature };
+}
+async function create(value: { name: string; setupToken?: string; invitation?: string }) {
+  const reserved = await reserveBundledAccount(value as never);
+  const key = await signedKey(reserved);
+  const result = await completeBundledAccount({ reservation: reserved.reservation, publicKeyArmored: key.publicKeyArmored, signature: key.signature });
+  return { ...result, fingerprint: key.fingerprint };
+}
+const createBundledGenesis = create;
+const createBundledMember = create;
 beforeEach(async () => {
   db = await makeDb(); invalidateDomainCache();
+  const values = new Map<string, { value: string; expiresAt: Date }>();
   adapter = {
+    createVerificationValue: vi.fn(async (value: any) => { values.set(value.identifier, value); return value; }),
+    consumeVerificationValue: vi.fn(async (identifier: string) => { const found = values.get(identifier); values.delete(identifier); return found ?? null; }),
     createUser: vi.fn(async (value: any) => { const id = crypto.randomUUID(); const role = (await db.$count(schema.user)) ? 'member' : 'superadmin'; await db.insert(schema.user).values({ ...value, id, role }); return { id }; }),
-    linkAccount: vi.fn(async (value: any) => { await db.insert(schema.account).values({ ...value, id: crypto.randomUUID(), updatedAt: new Date() }); }),
     deleteUser: vi.fn(async (id: string) => { await db.delete(schema.user).where(eq(schema.user.id, id)); }),
   };
   event();
@@ -27,7 +49,7 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); invalidateDomainCache(); setRequestEvent(undefined); });
 
 describe('bundled first-run configuration', () => {
-  it('creates the administrator, domain, owner membership and personal mailbox without private keys or DNS calls', async () => {
+  it('creates the administrator, domain, owner membership, personal mailbox and published key without any password or DNS call', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     const result = await createBundledGenesis(input());
     expect((await db.query.organization.findMany())[0]).toMatchObject({ domain: 'example.test', status: 'active', zoneId: null });
@@ -37,16 +59,16 @@ describe('bundled first-run configuration', () => {
     expect((await db.query.user.findMany())[0]).toMatchObject({ id: result.id, email: result.address, name: 'Admin', role: 'superadmin' });
     expect((await db.query.mailbox.findMany())[0]).toMatchObject({ id: result.mailboxId, localPart: result.accountId, address: result.address, displayName: 'Admin', isPersonal: true, searchIndexed: false });
     expect((await db.query.mailboxAccess.findMany())[0]).toMatchObject({ userId: result.id, mailboxId: result.mailboxId, canSend: true, assignedOnly: false });
-    expect(await db.query.mailboxPgpKey.findMany()).toEqual([]);
+    expect(await db.query.mailboxPgpKey.findMany()).toMatchObject([{ mailboxId: result.mailboxId, fingerprint: result.fingerprint }]);
+    expect(await db.$count(schema.account)).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
     const status = await getOnboardingStatus(db, { id: result.id, role: 'superadmin' });
     expect(status.steps.find((step) => step.id === 'onboard-domain')?.done).toBe(true);
     expect(status.steps.find((step) => step.id === 'secure-account')?.done).toBe(false);
     expect(status.complete).toBe(false);
   });
-  it('rejects incorrect tokens, weak passwords, unsafe pseudos and requests outside the explicit bundled mode', async () => {
+  it('rejects incorrect tokens, unsafe pseudos and requests outside the explicit bundled mode', async () => {
     await expect(createBundledGenesis({ ...input(), setupToken: 'wrong' })).rejects.toMatchObject({ status: 403 });
-    await expect(createBundledGenesis({ ...input(), password: 'short-pass' })).rejects.toBeDefined();
     for (const name of ['', 'a'.repeat(41), 'Évil <x@y.test>', 'line\r\nBcc: x@y.test', 'quote"name', 'rtl\u202ename']) {
       await expect(createBundledGenesis({ ...input(), name })).rejects.toBeDefined();
     }
@@ -63,11 +85,22 @@ describe('bundled first-run configuration', () => {
     expect(await db.$count(schema.organization)).toBe(1); expect(await db.$count(schema.mailbox)).toBe(1);
     await expect(createBundledGenesis(input())).rejects.toMatchObject({ status: 409 });
   });
-  it('rolls back failed password linkage and leaves setup retryable', async () => {
-    adapter.linkAccount.mockRejectedValueOnce(new Error('password-store unavailable'));
-    await expect(createBundledGenesis(input())).rejects.toThrow('password-store unavailable');
+  it('accepts only a key for the reserved address, signed for this origin and challenge, once', async () => {
+    const reserved = await reserveBundledAccount(input());
+    const other = await signedKey(reserved, 'someone@example.test');
+    await expect(completeBundledAccount({ reservation: reserved.reservation, publicKeyArmored: other.publicKeyArmored, signature: other.signature })).rejects.toMatchObject({ status: 400 });
+    const again = await reserveBundledAccount(input());
+    const good = await signedKey(again);
+    const forged = await signedKey({ ...again, challenge: 'another-challenge' });
+    await expect(completeBundledAccount({ reservation: again.reservation, publicKeyArmored: good.publicKeyArmored, signature: forged.signature })).rejects.toMatchObject({ status: 400 });
+    // A failed attempt consumes the reservation: no replay.
+    await expect(completeBundledAccount({ reservation: again.reservation, publicKeyArmored: good.publicKeyArmored, signature: good.signature })).rejects.toMatchObject({ status: 410 });
+    setRequestEvent({ ...(await import('./stubs/app-server')).getRequestEvent(), request: new Request(`${ORIGIN}/`, { headers: { origin: 'http://evil.test' } }) });
+    const third = await reserveBundledAccount(input());
+    const signed = await signedKey(third);
+    await expect(completeBundledAccount({ reservation: third.reservation, publicKeyArmored: signed.publicKeyArmored, signature: signed.signature })).rejects.toMatchObject({ status: 400 });
     expect(await db.$count(schema.user)).toBe(0); expect(await db.$count(schema.organization)).toBe(0);
-    expect(await db.$count(schema.mailbox)).toBe(0);
+    event();
     await expect(createBundledGenesis(input())).resolves.toHaveProperty('mailboxId');
   });
   it('rolls back account and domain if the mailbox batch fails', async () => {
@@ -86,7 +119,7 @@ describe('bundled first-run configuration', () => {
 describe('bundled self-registration', () => {
   const open = { ...env, PGMAILCRYP_REGISTRATION: 'open' };
   let codes: string[] = [];
-  const member = () => ({ name: 'Camille 🌿', password: 'another-strong-password', invitation: codes.pop() ?? 'AAAAA-AAAAA-AAAAA-AAAAA' });
+  const member = () => ({ name: 'Camille 🌿', invitation: codes.pop() ?? 'AAAAA-AAAAA-AAAAA-AAAAA' });
   async function admin() { const result = await createBundledGenesis(input()); codes = await issueInvites(db, result.id, 20); event(open); return result; }
   it('stays closed unless the installer opened it, and needs a configured server', async () => {
     await expect(createBundledMember(member())).rejects.toMatchObject({ status: 403 });

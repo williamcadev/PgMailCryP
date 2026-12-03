@@ -25,8 +25,11 @@ import { error } from '@sveltejs/kit';
 import { BUNDLED_ORG_ID, bundledInstallation, registrationOpen } from '$lib/server/installation';
 import { ACCOUNT_ID_LENGTH, generateAccountId } from '$lib/shared/account-id';
 import * as mail from '@doota/db/mail.schema';
-import { bundledRegistrationSchema, bundledSetupSchema } from '$lib/shared/model/auth.zod.schema';
-import { consumeInvite, restoreInvite } from './invitations';
+import { bundledCompleteSchema, bundledReserveSchema } from '$lib/shared/model/auth.zod.schema';
+import { readRecipientKey } from '@doota/mail-core/pgp';
+import { accountStatement } from '$lib/shared/pgp-proof';
+import { challengeValue, verifyKeyProof } from './pgp-proof';
+import { consumeInvite, inviteIsValid, restoreInvite } from './invitations';
 
 type Ctx = Awaited<Auth["$context"]>;
 type Db = DrizzleD1Database<typeof schema>;
@@ -93,67 +96,119 @@ export async function createGenesisSuperadmin(input: {
 }
 
 /**
- * Create one bundled account: a server-drawn random identifier is both the
- * login address and the personal mailbox (<id>@<domain>); the pseudo is only a
- * display name. No external email is collected. The user and password are
- * created first, then membership, mailbox and grant in one batch; any failure
- * deletes the user so no half-created account can sign in.
+ * Bundled accounts have no password: the mailbox's OpenPGP key is the
+ * credential (see auth/pgp-sign-in.ts). Creation takes two requests so the key
+ * can carry the final address in its user ID:
+ *
+ * 1. reserve: check the setup token or invitation, draw a free identifier and
+ *    a challenge, remember them for 30 minutes;
+ * 2. complete: the browser generated the key for <id>@<domain> and signed the
+ *    challenge with it. The invitation is consumed only now, and the user,
+ *    membership, mailbox, grant and published key appear together.
  */
-async function createBundledAccount(db: Db, domain: string, orgId: string, role: 'owner' | 'member', name: string, password: string) {
-  let accountId = '';
-  for (let attempt = 0; attempt < 8 && !accountId; attempt++) {
+const RESERVATION_TTL_MS = 30 * 60_000;
+type Reservation = { accountId: string; name: string; kind: 'setup' | 'register'; invitation?: string; challenge: string };
+
+async function drawFreeAccountId(db: Db, domain: string) {
+  for (let attempt = 0; attempt < 8; attempt++) {
     const candidate = generateAccountId();
     const address = `${candidate}@${domain}`;
     const taken = await db.query.user.findFirst({ where: eq(schema.user.email, address), columns: { id: true } })
       ?? await db.query.mailbox.findFirst({ where: eq(mail.mailbox.address, address), columns: { id: true } });
-    if (!taken) accountId = candidate;
+    if (!taken) return candidate;
   }
-  if (!accountId) error(503, 'Impossible de réserver un identifiant. Réessaie.');
-  const address = `${accountId}@${domain}`;
-  const { id } = await createGenesisSuperadmin({ name, email: address, password });
+  error(503, 'Impossible de réserver un identifiant. Réessaie.');
+}
+
+function bundledContext() {
+  const { locals, platform } = getRequestEvent();
+  const config = bundledInstallation(platform?.env);
+  if (!config) error(400, 'Installation groupée non configurée.');
+  return { db: locals.db, config, env: platform?.env };
+}
+
+export async function reserveBundledAccount(input: Parameters<typeof bundledReserveSchema.parse>[0]) {
+  const value = bundledReserveSchema.parse(input);
+  const { db, config, env } = bundledContext();
+  if (`${'x'.repeat(ACCOUNT_ID_LENGTH)}@${config.domain}`.length > 254) error(400, 'Adresse de messagerie trop longue.');
+  const users = await db.$count(schema.user);
+  if (value.setupToken !== undefined) {
+    if (!SETUP_TOKEN || value.setupToken !== SETUP_TOKEN) error(403, 'Jeton de configuration invalide.');
+    if (users) error(409, 'La configuration initiale est déjà terminée.');
+  } else {
+    if (!registrationOpen(env)) error(403, 'Les inscriptions sont fermées sur ce serveur.');
+    const org = await db.query.organization.findFirst({ where: eq(schema.organization.id, BUNDLED_ORG_ID), columns: { domain: true } });
+    if (!org || org.domain !== config.domain || !users) error(409, 'Ce serveur n’est pas encore configuré par son administrateur.');
+    const recent = await db.$count(schema.user, gt(schema.user.createdAt, new Date(Date.now() - 3_600_000)));
+    if (recent >= REGISTRATIONS_PER_HOUR) error(429, 'Trop de comptes créés depuis une heure. Réessaie plus tard.');
+    if (!value.invitation || !await inviteIsValid(db, value.invitation)) error(403, 'Code d’invitation invalide, déjà utilisé ou expiré.');
+  }
+  const accountId = await drawFreeAccountId(db, config.domain);
+  const reservation = challengeValue(12), challenge = challengeValue();
+  const pending: Reservation = { accountId, name: value.name, kind: value.setupToken !== undefined ? 'setup' : 'register', invitation: value.invitation, challenge };
+  const { ctx } = await reqCtx();
+  await ctx.internalAdapter.createVerificationValue({ identifier: `pgp-account:${reservation}`, value: JSON.stringify(pending), expiresAt: new Date(Date.now() + RESERVATION_TTL_MS) });
+  return { reservation, accountId, address: `${accountId}@${config.domain}`, challenge };
+}
+
+export async function completeBundledAccount(input: Parameters<typeof bundledCompleteSchema.parse>[0]) {
+  const value = bundledCompleteSchema.parse(input);
+  const { db, config } = bundledContext();
+  const { ctx } = await reqCtx();
+  const record = await ctx.internalAdapter.consumeVerificationValue(`pgp-account:${value.reservation}`);
+  if (!record || new Date(record.expiresAt) < new Date()) error(410, 'Réservation expirée. Recommence la création du compte.');
+  const pending = JSON.parse(record.value) as Reservation;
+  const address = `${pending.accountId}@${config.domain}`;
+  let key;
+  try { key = await readRecipientKey(value.publicKeyArmored); } catch { error(400, 'Clé publique OpenPGP invalide.'); }
+  if (!key.getUserIDs().some((uid) => uid === address || uid.endsWith(`<${address}>`))) error(400, 'La clé ne porte pas l’adresse réservée.');
+  const fingerprint = key.getFingerprint().toUpperCase();
+  const origin = getRequestEvent().request.headers.get('origin') ?? '';
+  if (!origin || !await verifyKeyProof(accountStatement({ origin, account: address, fingerprint, challenge: pending.challenge }), value.signature, key)) error(400, 'La signature de la clé est invalide.');
+
+  if (pending.kind === 'setup') {
+    if (await db.$count(schema.user)) error(409, 'La configuration initiale est déjà terminée.');
+    const claim = await db.insert(schema.organization).values({ id: BUNDLED_ORG_ID, name: config.domain, slug: BUNDLED_ORG_ID, domain: config.domain, status: 'active', metadata: JSON.stringify({ mode: config.mode }), createdAt: new Date() }).onConflictDoNothing().returning();
+    if (!claim.length) error(409, 'Une configuration est déjà en cours ou interrompue. Les données existantes sont conservées.');
+    invalidateDomainCache();
+    try {
+      return await createBundledAccount(db, BUNDLED_ORG_ID, 'owner', pending, address, key.armor(), fingerprint);
+    } catch (cause) {
+      // A failed account must leave genesis retryable.
+      if (await db.$count(schema.user)) throw cause;
+      await db.delete(schema.organization).where(eq(schema.organization.id, BUNDLED_ORG_ID));
+      invalidateDomainCache();
+      throw cause;
+    }
+  }
+  const invitation = pending.invitation ? await consumeInvite(db, pending.invitation) : null;
+  if (!invitation) error(403, 'Code d’invitation invalide, déjà utilisé ou expiré.');
   try {
-    const mailboxId = crypto.randomUUID();
-    await db.batch([
-      db.insert(schema.member).values({ id: crypto.randomUUID(), organizationId: orgId, userId: id, role, createdAt: new Date() }),
-      db.insert(mail.mailbox).values({ id: mailboxId, orgId, localPart: accountId, address, displayName: name, isPersonal: true, searchIndexed: false }),
-      db.insert(mail.mailboxAccess).values({ userId: id, mailboxId, canManage: true, canSend: true }),
-    ]);
-    return { id, mailboxId, accountId, address };
+    return await createBundledAccount(db, BUNDLED_ORG_ID, 'member', pending, address, key.armor(), fingerprint);
   } catch (cause) {
-    const { ctx } = await reqCtx();
-    await ctx.internalAdapter.deleteUser(id);
+    await restoreInvite(db, invitation);
     throw cause;
   }
 }
 
-/**
- * Bundled genesis, authorized by the deployer's one-time token and an empty DB.
- * No authenticated organization API exists yet. Reserve the organization before
- * creating the first user to fence concurrent setup requests, then atomically
- * attach ownership, personal mailbox and grant. "active" means LOCAL routing;
- * it does not assert public DNS or Cloudflare verification. MFA is not bypassed.
- */
-export async function createBundledGenesis(input: Parameters<typeof bundledSetupSchema.parse>[0]) {
-  const value = bundledSetupSchema.parse(input);
-  if (!SETUP_TOKEN || value.setupToken !== SETUP_TOKEN) error(403, 'Jeton de configuration invalide.');
-  const { locals, platform } = getRequestEvent();
-  const config = bundledInstallation(platform?.env);
-  if (!config) error(400, 'Installation groupée non configurée.');
-  if (`${'x'.repeat(ACCOUNT_ID_LENGTH)}@${config.domain}`.length > 254) error(400, 'Adresse de messagerie trop longue.');
-  const db = locals.db;
-  if (await db.$count(schema.user)) error(409, 'La configuration initiale est déjà terminée.');
-  const orgId = BUNDLED_ORG_ID;
-  const claim = await db.insert(schema.organization).values({ id: orgId, name: config.domain, slug: orgId, domain: config.domain, status: 'active', metadata: JSON.stringify({ mode: config.mode }), createdAt: new Date() }).onConflictDoNothing().returning();
-  if (!claim.length) error(409, 'Une configuration est déjà en cours ou interrompue. Les données existantes sont conservées.');
-  invalidateDomainCache();
+/** User without any password, then membership, mailbox, grant and published
+ * key in one batch; any failure deletes the user so nothing half-made remains. */
+async function createBundledAccount(db: Db, orgId: string, role: 'owner' | 'member', pending: Reservation, address: string, publicKeyArmored: string, fingerprint: string) {
+  const { ctx } = await reqCtx();
+  if (await db.query.user.findFirst({ where: eq(schema.user.email, address), columns: { id: true } })) error(409, 'Cet identifiant vient d’être pris. Recommence.');
+  const user = await ctx.internalAdapter.createUser({ email: address, name: pending.name, createdAt: new Date(), updatedAt: new Date() });
+  if (!user) throw new Error('createUser returned no user');
   try {
-    return await createBundledAccount(db, config.domain, orgId, 'owner', value.name, value.password);
+    const mailboxId = crypto.randomUUID();
+    await db.batch([
+      db.insert(schema.member).values({ id: crypto.randomUUID(), organizationId: orgId, userId: user.id, role, createdAt: new Date() }),
+      db.insert(mail.mailbox).values({ id: mailboxId, orgId, localPart: pending.accountId, address, displayName: pending.name, isPersonal: true, searchIndexed: false }),
+      db.insert(mail.mailboxAccess).values({ userId: user.id, mailboxId, canManage: true, canSend: true }),
+      db.insert(mail.mailboxPgpKey).values({ mailboxId, publicKeyArmored, fingerprint }),
+    ]);
+    return { id: user.id, mailboxId, accountId: pending.accountId, address };
   } catch (cause) {
-    // A failed account must leave genesis retryable. If cleanup itself failed,
-    // stop and retain the reservation rather than create duplicates.
-    if (await db.$count(schema.user)) throw cause;
-    await db.delete(schema.organization).where(eq(schema.organization.id, orgId));
-    invalidateDomainCache();
+    await ctx.internalAdapter.deleteUser(user.id);
     throw cause;
   }
 }
@@ -161,32 +216,6 @@ export async function createBundledGenesis(input: Parameters<typeof bundledSetup
 /** Accounts created per hour, for every visitor together: behind Tor all
  * visitors share one address, so a per-IP limit would not separate them. */
 export const REGISTRATIONS_PER_HOUR = 10;
-
-/**
- * Self-registration on a bundled installation the administrator opened
- * (PGMAILCRYP_REGISTRATION=open). Reaching the page already required the Tor
- * client key the administrator handed out, and each account also takes one
- * single-use invitation code. New accounts are plain members.
- */
-export async function createBundledMember(input: Parameters<typeof bundledRegistrationSchema.parse>[0]) {
-  const value = bundledRegistrationSchema.parse(input);
-  const { locals, platform } = getRequestEvent();
-  const config = bundledInstallation(platform?.env);
-  if (!config || !registrationOpen(platform?.env)) error(403, 'Les inscriptions sont fermées sur ce serveur.');
-  const db = locals.db;
-  const org = await db.query.organization.findFirst({ where: eq(schema.organization.id, BUNDLED_ORG_ID), columns: { id: true, domain: true } });
-  if (!org || org.domain !== config.domain || !await db.$count(schema.user)) error(409, 'Ce serveur n’est pas encore configuré par son administrateur.');
-  const recent = await db.$count(schema.user, gt(schema.user.createdAt, new Date(Date.now() - 3_600_000)));
-  if (recent >= REGISTRATIONS_PER_HOUR) error(429, 'Trop de comptes créés depuis une heure. Réessaie plus tard.');
-  const invitation = await consumeInvite(db, value.invitation);
-  if (!invitation) error(403, 'Code d’invitation invalide, déjà utilisé ou expiré.');
-  try {
-    return await createBundledAccount(db, config.domain, org.id, 'member', value.name, value.password);
-  } catch (cause) {
-    await restoreInvite(db, invitation);
-    throw cause;
-  }
-}
 
 // ---------------------------------------------------------------------------
 // D2 — namespaced token store (recovery-email links, pwreset codes, throttles)

@@ -4,14 +4,16 @@
 	import { cn } from '$lib/utils/ui.js';
 	import type { HTMLAttributes } from 'svelte/elements';
 	import type { Snippet } from 'svelte';
+	import Logo from '$lib/components/Logo.svelte';
 
 	type Props = HTMLAttributes<HTMLDivElement> & {
 		title: string;
 		description: string;
+		logo?: boolean;
 		children: Snippet;
 	};
 
-	let { title, description, children, class: className, ...restProps }: Props = $props();
+	let { title, description, logo = false, children, class: className, ...restProps }: Props = $props();
 </script>
 
 <div
@@ -37,6 +39,7 @@
 
 		<div class="w-full max-w-sm animate-in space-y-8">
 			<div class="flex flex-col space-y-1">
+				{#if logo}<Logo size={56} class="mb-4" />{/if}
 				<h1 class="text-2xl font-bold tracking-wide">{title}</h1>
 			<p class="text-base text-muted-foreground">{description}</p>
 			</div>

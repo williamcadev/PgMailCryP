@@ -38,10 +38,18 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
   Members write only to the server's own addresses until the administrator
   opens external sending (organization setting, enforced at send, retry and
   delivery); administrators are never restricted.
-- Elevated accounts require password, TOTP and a passkey. Only Tor mode, where
-  Tor Browser disables passkeys, accepts password and TOTP without a passkey;
-  TOTP stays mandatory. Tor Browser erases device storage on exit, so require a
-  confirmed encrypted OpenPGP key export before publishing a key in Tor mode.
+- Bundled accounts have no password. Sign-in is the server-drawn identifier
+  plus the OpenPGP key: the browser opens the private key with its passphrase
+  (from the device or the encrypted backup file) and signs a single-use,
+  origin-bound server challenge, verified against the published key. The
+  passphrase and private key never reach the server; password sign-in is
+  refused. Account creation generates the key in the browser for the reserved
+  address, requires the encrypted backup download, and creates the account
+  only with that signed public key.
+- Elevated accounts require the key signature, TOTP and a passkey. Only Tor
+  mode, where Tor Browser disables passkeys, accepts key and TOTP without a
+  passkey; TOTP stays mandatory. Tor Browser erases device storage on exit, so
+  the encrypted key backup is required before the account exists.
 - Incoming Internet mail that is not PGP/MIME encrypted is refused with 550
   inside the SMTP transaction (Stalwart DATA hook), never accepted then
   bounced. An administrator may accept plaintext explicitly (organization

@@ -66,6 +66,13 @@ export async function consumeInvite(db: Db, input: string): Promise<Consumed | n
   return row ?? null;
 }
 
+/** True when the code exists and has not expired, without taking it. */
+export async function inviteIsValid(db: Db, input: string): Promise<boolean> {
+  const code = normalizeInvite(input);
+  if (!code) return false;
+  return !!await db.query.verification.findFirst({ where: and(eq(schema.verification.identifier, await identifier(code)), gt(schema.verification.expiresAt, new Date())), columns: { id: true } });
+}
+
 /** Give a code back when the account it paid for could not be created. */
 export async function restoreInvite(db: Db, row: Consumed) {
   await db.insert(schema.verification).values(row).onConflictDoNothing();

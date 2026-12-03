@@ -10,14 +10,25 @@ const base = process.env.PGP_TEST_URL ?? 'http://localhost:18787';
 if (!['localhost', '127.0.0.1'].includes(new URL(base).hostname)) throw new Error('Use an SSH tunnel to a disposable local test installation');
 if (!process.env.PGP_TEST_ACCOUNTS || !process.env.PGP_TEST_BROWSER) throw new Error('Set PGP_TEST_ACCOUNTS (private JSON) and PGP_TEST_BROWSER (executable)');
 const accounts = JSON.parse(await readFile(process.env.PGP_TEST_ACCOUNTS, 'utf8'));
-const deviceFile = process.env.PGP_TEST_ACCOUNTS + '.browser.json';
-let devices = {};
-try { devices = JSON.parse(await readFile(deviceFile, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 const directory = await mkdtemp(join(tmpdir(), 'pgmailcryp-browser-'));
 const marker = `PGP_BROWSER_${Date.now()}`;
 const bytes = new Uint8Array([0, 1, 255, 128, 13, 10, 0, 42]);
 const attachment = join(directory, `${marker}.bin`);
 await writeFile(attachment, bytes);
+// Backup files as a user keeps them: the protected private key, nothing else.
+for (const account of accounts) { account.keyFile = join(directory, `${account.local}.asc`); await writeFile(account.keyFile, account.privateKeyArmored, { mode: 0o600 }); }
+async function keyLogin(page, account) {
+  await page.goto(`${base}/login`);
+  await page.waitForSelector('[data-key-passphrase]', { timeout: 60_000 });
+  await page.waitForNetworkIdle({ idleTime: 1000, timeout: 60_000 }).catch(() => {});
+  assert.equal(await page.$('input[autocomplete="current-password"]'), null, 'no password field');
+  for (const [selector, value] of [['input[autocomplete="username"]', account.local], ['[data-key-passphrase]', account.passphrase]]) { await page.click(selector); await page.type(selector, value); }
+  if (!await page.evaluate(() => Object.keys(localStorage).some((name) => name.startsWith('pgmailcryp:key:')))) await (await page.$('input[type="file"]')).uploadFile(account.keyFile);
+  await button(page, 'Se connecter');
+  await page.waitForFunction(() => location.pathname !== '/login', { timeout: 90_000 });
+  // Let the mailbox finish loading before the test navigates elsewhere.
+  await page.waitForNetworkIdle({ idleTime: 1500, timeout: 60_000 }).catch(() => {});
+}
 const browser = await puppeteer.launch({ browser: process.env.PGP_TEST_ENGINE ?? 'firefox', executablePath: process.env.PGP_TEST_BROWSER, headless: true, acceptInsecureCerts: process.env.PGP_TEST_LOCAL_TLS === '1' });
 const pages = [], leaks = [], errors = [];
 async function button(page, name) {
@@ -49,37 +60,20 @@ try {
     const context = await browser.createBrowserContext(), page = await context.newPage();
     pages.push(page);
     page.on('pageerror', (error) => errors.push(error.message));
-    await page.evaluateOnNewDocument((marker) => {
-      window.pgpTestLeaks = [];
+    await page.evaluateOnNewDocument((marker, secrets) => {
+      window.pgpTestLeaks = []; window.pgpTestSecrets = secrets;
       const original = window.fetch;
       window.fetch = async function (input, init) {
         const request = new Request(input instanceof Request ? input.clone() : input, init);
         const body = await request.clone().text();
-        if (body.includes(marker) || body.includes('PGP browser phrase secrète')) window.pgpTestLeaks.push(new URL(request.url).pathname);
+        if (body.includes(marker) || window.pgpTestSecrets.some((secret) => body.includes(secret))) window.pgpTestLeaks.push(new URL(request.url).pathname);
         return original.call(this, input, init);
       };
-    }, marker);
-    await page.goto(`${base}/login`);
-    const status = await page.evaluate(async ({ email, password, base }) => {
-      const response = await fetch('/api/auth/sign-in/email', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password, callbackURL: `${base}/pgmailcryp` }) });
-      return response.status;
-    }, { email: account.email, password: account.password, base });
-    assert.equal(status, 200, 'real password login');
-    if (devices[account.email]) await page.evaluate((values) => { for (const [name, value] of Object.entries(values)) localStorage.setItem(name, value); }, devices[account.email]);
+    }, marker, [account.passphrase, account.privateKeyArmored.split('\n').slice(3, 5).join('\n')]);
+    await keyLogin(page, account);
     await page.goto(`${base}/pgmailcryp?mailbox=${account.mailboxId}`);
     await visible(page, 'Clé de cet appareil');
-    if (!devices[account.email]) {
-      await fill(page, 'Phrase de passe', 'PGP browser phrase secrète 123!');
-      await button(page, 'Générer ma clé');
-      await visible(page, 'Clé privée protégée enregistrée');
-      devices[account.email] = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([name]) => name.startsWith('pgmailcryp:'))));
-      await writeFile(deviceFile, JSON.stringify(devices), { mode: 0o600 });
-    }
-    if (await page.evaluate(() => [...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Activer cette boîte avec la clé publique'))) {
-      await button(page, 'Activer cette boîte avec la clé publique');
-      await visible(page, 'Clé publique publiée');
-    }
-    await fill(page, 'Phrase de passe', 'PGP browser phrase secrète 123!');
+    await fill(page, 'Phrase de passe', account.passphrase);
     await button(page, 'Déverrouiller');
     await visible(page, 'Clé ouverte dans cet onglet');
     await noError(page);
@@ -181,13 +175,9 @@ try {
   // the key, and the encrypted contact book comes back from the server.
   await alice.evaluate(() => { for (const name of Object.keys(localStorage)) if (name.startsWith('pgmailcryp:contacts')) localStorage.removeItem(name); });
   await alice.evaluate(() => fetch('/api/auth/sign-out', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
-  await alice.goto(`${base}/login`);
-  await alice.waitForSelector('[data-key-passphrase]', { timeout: 60_000 });
-  await alice.waitForNetworkIdle({ idleTime: 1000, timeout: 60_000 }).catch(() => {});
-  const login = { 'input[autocomplete="username"]': accounts[0].email.split('@')[0], 'input[autocomplete="current-password"]': accounts[0].password, '[data-key-passphrase]': 'PGP browser phrase secrète 123!' };
-  for (const [selector, value] of Object.entries(login)) { await alice.click(selector); await alice.type(selector, value); }
-  assert.deepEqual(await alice.evaluate((selectors) => selectors.map((s) => document.querySelector(s).value.length), Object.keys(login)), Object.values(login).map((v) => v.length), 'login fields filled');
-  await button(alice, 'Se connecter');
+  // Tor Browser also erases the key: sign in again from the backup file alone.
+  await alice.evaluate(() => { for (const name of Object.keys(localStorage)) if (name.startsWith('pgmailcryp:key:')) localStorage.removeItem(name); });
+  await keyLogin(alice, accounts[0]);
   await alice.waitForSelector('[data-pgp-mailbox]', { timeout: 90_000 });
   await composeTo(alice, accounts[1].email, `${marker} après connexion`, 'clé ouverte à la connexion');
   assert.ok(!(await alice.evaluate(() => document.body.innerText.includes('Déverrouille ta clé'))), 'key already open after login');
@@ -200,7 +190,7 @@ try {
   for (const page of pages) leaks.push(...await page.evaluate(() => window.pgpTestLeaks));
   assert.deepEqual(leaks, [], 'no subject/body/filename/passphrase in outgoing HTTP payloads');
   assert.deepEqual(errors, [], 'no uncaught browser errors');
-  console.log('PASS: two real browser logins, on-device keys, publication, pinned contacts, encrypted draft/send, SMTP reception, verified signatures, exact binary attachment, delivered encrypted reply/forward, key opened at login and encrypted contact book restored.');
+  console.log('PASS: two real browser key logins (identifier + passphrase, no password), on-device keys, publication, pinned contacts, encrypted draft/send, SMTP reception, verified signatures, exact binary attachment, delivered encrypted reply/forward, key opened at login and encrypted contact book restored.');
 } catch (cause) {
   for (let i = 0; i < pages.length; i++) {
     await writeFile(join(tmpdir(), `pgmailcryp-browser-failure-${i}.txt`), await pages[i].evaluate(() => document.body.innerText), { mode: 0o600 });

@@ -18,6 +18,7 @@
      at its natural height; priority order reads left→right, top→bottom:
      Password · Passkeys / Two-factor · Devices / Recovery email. -->
 <div class="grid w-full grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+	{#if !data.bundled}
 	<Card.Card>
 		<Card.CardHeader>
 			<Card.CardTitle class="flex items-center gap-2">
@@ -31,14 +32,17 @@
 			<Button variant="outline" onclick={() => (changePasswordOpen = true)}>Change password</Button>
 		</Card.CardContent>
 	</Card.Card>
+	{/if}
 
 	<PasskeyCard passkeys={data.passkeys} />
 	<TwoFactorCard enabled={data.user.twoFactorEnabled} email={data.user.email} />
 	<DevicesCard />
+	{#if !data.bundled}
 	<RecoveryEmailCard
 		recoveryEmail={data.user.recoveryEmail}
 		recoveryEmailVerified={data.user.recoveryEmailVerified}
 	/>
+	{/if}
 </div>
 
-<ChangePasswordDialog bind:open={changePasswordOpen} />
+{#if !data.bundled}<ChangePasswordDialog bind:open={changePasswordOpen} />{/if}

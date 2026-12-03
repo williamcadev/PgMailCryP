@@ -74,9 +74,16 @@ vrai réseau Tor, puis écrit dans le dossier d’état :
 - `setup-url.txt` : le lien privé de première configuration ;
 - `tor/client/access-key.txt` : ta clé d’accès Tor, à saisir dans Tor Browser.
 
-Ouvre le lien dans Tor Browser, choisis un pseudo et un mot de passe
-(12 caractères minimum), **note l’identifiant affiché**, active le TOTP, puis
-crée, exporte et publie ta clé OpenPGP.
+Ouvre le lien dans Tor Browser, choisis un pseudo et une phrase de passe
+(12 caractères minimum). Ton navigateur crée ta clé OpenPGP ; télécharge sa
+sauvegarde chiffrée, **note l’identifiant affiché**, puis active le TOTP.
+
+Il n’y a pas de mot de passe. On se connecte avec son **identifiant** et la
+**phrase de passe de sa clé** : le navigateur ouvre la clé (sur l’appareil, ou
+depuis le fichier de sauvegarde) et signe un défi à usage unique du serveur,
+qui le vérifie avec la clé publique publiée. La phrase de passe et la clé
+privée ne quittent jamais l’appareil. Perdre à la fois la sauvegarde et la
+phrase de passe, c’est perdre le compte : personne ne peut les recréer.
 
 | Option | Rôle |
 | --- | --- |

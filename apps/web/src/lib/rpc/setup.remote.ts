@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { form, getRequestEvent } from '$app/server';
+import { command, form, getRequestEvent } from '$app/server';
 import { getDiceBearURL } from '$lib/utils/dice-bear.js';
 import { tryCatch } from '$lib/utils/try-catch.js';
-import { bundledRegistrationSchema, bundledSetupSchema, setupSchema } from '$lib/shared/model/auth.zod.schema.js';
-import { createGenesisSuperadmin, createBundledGenesis, createBundledMember } from '$lib/server/auth/escape-hatches.js';
+import { bundledCompleteSchema, bundledReserveSchema, setupSchema } from '$lib/shared/model/auth.zod.schema.js';
+import { completeBundledAccount, createGenesisSuperadmin, reserveBundledAccount } from '$lib/server/auth/escape-hatches.js';
 import { isHttpError } from '@sveltejs/kit';
 import { bundledInstallation } from '$lib/server/installation';
 import { isServedDomain } from '@doota/db/org-domains';
@@ -81,10 +81,9 @@ export const setupRemoteFunction = form(
 );
 
 /** Only fixed, user-facing refusals leave the server; anything else is generic. */
-async function bundledResult(create: () => Promise<{ accountId: string; address: string }>) {
+async function bundledResult<T>(run: () => Promise<T>) {
 	try {
-		const { accountId, address } = await create();
-		return { success: true as const, accountId, address, message: '' };
+		return { success: true as const, ...(await run()), message: '' };
 	} catch (cause) {
 		if (isHttpError(cause)) return { success: false as const, message: cause.body.message };
 		console.error('[pgmailcryp] account creation failed', cause instanceof Error ? cause.name : 'unknown');
@@ -92,8 +91,10 @@ async function bundledResult(create: () => Promise<{ accountId: string; address:
 	}
 }
 
-/** First PgMailCryP account: the administrator. The server draws its identifier. */
-export const bundledSetupRemote = form(bundledSetupSchema, (value) => bundledResult(() => createBundledGenesis(value)));
-
-/** Self-registration, only while the installer opened it. */
-export const registerRemote = form(bundledRegistrationSchema, (value) => bundledResult(() => createBundledMember(value)));
+/**
+ * Account creation without any password, in two steps: reserve the identifier
+ * (setup token for the administrator, invitation code otherwise), then publish
+ * the key generated for that address with its signature over the challenge.
+ */
+export const reserveAccountRemote = command(bundledReserveSchema, (value) => bundledResult(() => reserveBundledAccount(value)));
+export const completeAccountRemote = command(bundledCompleteSchema, (value) => bundledResult(() => completeBundledAccount(value)));
