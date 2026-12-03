@@ -3,7 +3,7 @@ import { redirect } from "@sveltejs/kit";
 import { onboardingHome } from "$lib/server/onboarding.js";
 import { user as userTable } from "@doota/db/schema";
 import { SETUP_TOKEN } from "$app/env/private";
-import { bundledInstallation, transportHealth } from '$lib/server/installation';
+import { bundledInstallation, torAccess, transportHealth } from '$lib/server/installation';
 
 /**
  * Renders the genesis wizard only when the user count is zero and the one-time
@@ -13,7 +13,7 @@ import { bundledInstallation, transportHealth } from '$lib/server/installation';
 export const load = async ({ locals, url, platform, setHeaders }) => {
   setHeaders({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
   if (locals.user) {
-    redirect(302, locals.onboarding ? "/onboarding" : onboardingHome(locals.user.role));
+    redirect(302, locals.onboarding ? "/onboarding" : onboardingHome(locals.user.role, !!bundledInstallation(platform?.env)));
   }
 
   const count = await locals.db.$count(userTable);
@@ -34,5 +34,5 @@ export const load = async ({ locals, url, platform, setHeaders }) => {
   }
 
   const installation = bundledInstallation(platform?.env);
-  return { locked: false as const, token, installation, transport: installation ? await transportHealth(platform?.env) : null };
+  return { locked: false as const, token, installation, torAccess: torAccess(platform?.env), transport: installation ? await transportHealth(platform?.env) : null };
 };

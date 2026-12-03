@@ -6,20 +6,20 @@
 		     iPhones, so the FAB/drawer sit under the home indicator. -->
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
-		<link rel="alternate icon" href="%sveltekit.assets%/favicon.ico" sizes="16x16 32x32" />
+		<link rel="alternate icon" href="%sveltekit.assets%/favicon.ico" sizes="16x16 32x32 48x48" />
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
-		<link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
-		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#0E7AE6" />
-		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15171E" />
+		<link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#0B1220" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0B1220" />
 		<!-- Installed-PWA launch. apple-mobile-web-app-capable is REQUIRED for iOS
 		     to run standalone from the home screen — and iOS Web Push only fires in
 		     that standalone install, so this is what makes push work on iPhone. -->
 		<meta name="apple-mobile-web-app-capable" content="yes" />
 		<meta name="mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-		<meta name="apple-mobile-web-app-title" content="Doota" />
+		<meta name="apple-mobile-web-app-title" content="PgMailCryP" />
 		<!-- iOS launch images (apple-touch-startup-image): per-device splash so the
-		     first native frame is branded, not blank. Regenerate: node scripts/gen-ios-splash.mjs -->
+		     first native frame is branded, not blank. Regenerate: node assets/brand/pgmailcryp/scripts/build.mjs --web -->
 		<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)" href="%sveltekit.assets%/splash/apple-splash-750x1334.png" />
 		<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: landscape)" href="%sveltekit.assets%/splash/apple-splash-1334x750.png" />
 		<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" href="%sveltekit.assets%/splash/apple-splash-1242x2208.png" />
@@ -70,7 +70,7 @@
 				display: none;
 				align-items: center;
 				justify-content: center;
-				background: #15171e;
+				background: #0b1220;
 			}
 			@media all and (display-mode: standalone) {
 				#app-splash {
@@ -108,18 +108,13 @@
 	</head>
 	<body data-sveltekit-preload-data="hover">
 		<div id="app-splash" aria-hidden="true">
-			<svg width="92" height="92" viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Doota">
-				<rect width="96" height="96" rx="22" fill="#0E7AE6" />
-				<g transform="rotate(-9 48 33)">
-					<rect x="28" y="16" width="40" height="39" rx="6" fill="#A9C8E8" />
-					<rect x="28" y="10" width="40" height="39" rx="6" fill="#FFFFFF" />
-					<rect x="35" y="17" width="8" height="18" rx="4" fill="#0E7AE6" />
-				</g>
-				<g transform="rotate(4 48 68)">
-					<rect x="12" y="56" width="72" height="31" rx="10" fill="#083E75" />
-					<rect x="12" y="50" width="72" height="31" rx="10" fill="#0B5FB4" />
-					<path d="M17 50l31 19 31-19z" fill="#1877D6" />
-				</g>
+			<svg width="92" height="92" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="PgMailCryP">
+				<!-- PgMailCryP symbol, dark variant (source: assets/brand/pgmailcryp) -->
+				<path d="M21 31V21a11 11 0 0 1 22 0v10" fill="none" stroke="#F6F8FB" stroke-width="6" stroke-linecap="round" />
+				<rect x="9" y="28" width="46" height="29" rx="6" fill="#14B8A6" />
+				<path d="M15 33.5l17 12 17-12" fill="none" stroke="#0B1220" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+				<circle cx="32" cy="46" r="4.2" fill="#0B1220" />
+				<rect x="30.4" y="46" width="3.2" height="6.5" rx="1.6" fill="#0B1220" />
 			</svg>
 		</div>
 		<div style="display: contents">%sveltekit.body%</div>

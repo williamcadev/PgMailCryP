@@ -20,6 +20,7 @@ vi.mock('drizzle-orm/d1', () => ({ drizzle: (binding: object) => state.databases
 vi.mock('$app/server', async (original) => ({ ...await original<any>(), command: (_schema: unknown, fn: any) => fn, query: (_schema: unknown, fn: any) => (arg: unknown) => Object.assign(fn(arg), { refresh: async () => {} }) }));
 import { publishMailboxPgpKey, sendPgpMessage, savePgpDraft, pgpDrafts, deletePgpDraft, retryPgpSend } from '$lib/rpc/pgp.remote';
 import { deliverPgpSubmission, sweepPgpOutbox } from '@doota/mail-core/pgp-outbound';
+import { memberSendPolicy } from '@doota/mail-core/send-scope';
 import { handleOutboundQueue } from '@doota/mail-core/outbound-consumer';
 import { handleStalwartWebhook } from '@doota/mail-core/inbound-worker';
 import { enqueueSend } from '@doota/mail-core/outbound';
@@ -183,6 +184,48 @@ describe('queue recipient states', () => {
     await expect(retryPgpSend({ mailboxId: 'personal', id: input.id, confirmPossibleDuplicate: false })).rejects.toMatchObject({ status: 409 });
     await retryPgpSend({ mailboxId: 'personal', id: input.id, confirmPossibleDuplicate: true });
     expect((await sender.query.pgpOutboxRecipient.findMany())[0]).toMatchObject({ status: 'queued', generation: 1 });
+  });
+});
+
+describe('member sending scope chosen by the administrator', () => {
+  const shared = (memberSend?: string) => sender.update(schema.organization).set({ metadata: JSON.stringify({ mode: 'isolated-local-test', ...(memberSend ? { memberSend } : {}) }) });
+  it('reads the policy only on PgMailCryP organizations and fails closed', () => {
+    expect(memberSendPolicy(null)).toBeUndefined();
+    expect(memberSendPolicy('{"other":1}')).toBeUndefined();
+    expect(memberSendPolicy('{"mode":"isolated-local-test"}')).toBe('internal');
+    expect(memberSendPolicy('{"mode":"isolated-local-test","memberSend":"yes"}')).toBe('internal');
+    expect(memberSendPolicy('{"mode":"isolated-local-test","memberSend":"external"}')).toBe('external');
+    expect(memberSendPolicy('not json')).toBe('internal');
+  });
+  it('keeps members on internal addresses until opened, and never limits administrators', async () => {
+    await shared();
+    const external = await requestSend();
+    await expect(sendPgpMessage(external)).rejects.toMatchObject({ status: 403 });
+    expect(await sender.query.pgpOutboxMessage.findMany()).toHaveLength(0);
+    const hidden = await requestSend();
+    await expect(sendPgpMessage({ ...hidden, to: ['carol@sender.test'], bcc: ['bob@receiver.test'] })).rejects.toMatchObject({ status: 403 });
+    await sendPgpMessage({ ...(await requestSend()), to: ['carol@sender.test'] });
+    await sender.update(schema.user).set({ role: 'superadmin' });
+    await sendPgpMessage(await requestSend());
+    await sender.update(schema.user).set({ role: 'member' });
+    await shared('external');
+    await sendPgpMessage(await requestSend());
+    expect(await sender.query.pgpOutboxMessage.findMany()).toHaveLength(3);
+  });
+  it('stops queued external mail and its retries once the administrator closes it', async () => {
+    await shared('external');
+    const input = await requestSend(); await sendPgpMessage(input);
+    senderEnv.PGP_SMTP_RELAY_URL = 'http://127.0.0.1:9999/send'; senderEnv.PGP_SMTP_RELAY_TOKEN = token;
+    const relay = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 202 }));
+    await shared();
+    await deliverPgpSubmission(sender, senderEnv, input.id);
+    expect(relay).not.toHaveBeenCalled();
+    expect((await sender.query.pgpOutboxRecipient.findMany())[0]).toMatchObject({ status: 'failed', errorCode: 'EXTERNAL_SEND_DISABLED' });
+    await expect(retryPgpSend({ mailboxId: 'personal', id: input.id, confirmPossibleDuplicate: false })).rejects.toMatchObject({ status: 403 });
+    await shared('external');
+    await retryPgpSend({ mailboxId: 'personal', id: input.id, confirmPossibleDuplicate: false });
+    await deliverPgpSubmission(sender, senderEnv, input.id);
+    expect(relay).toHaveBeenCalledTimes(1);
   });
 });
 

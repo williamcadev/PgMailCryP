@@ -25,7 +25,7 @@
 		</div>
 	</div>
 {:else if data.installation}
-	<PgpSetup token={data.token} domain={data.installation.domain} transport={data.transport?.state ?? 'unavailable'} />
+	<PgpSetup tor={data.torAccess} token={data.token} domain={data.installation.domain} transport={data.transport?.state ?? 'unavailable'} />
 {:else}
 	<Setup token={data.token} />
 {/if}

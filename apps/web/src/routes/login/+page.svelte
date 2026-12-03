@@ -31,5 +31,5 @@
 		</div>
 	</AuthShell>
 {:else}
-	<Login />
+	<Login account={data.account} />
 {/if}

@@ -2,8 +2,9 @@
 import { form, getRequestEvent } from '$app/server';
 import { getDiceBearURL } from '$lib/utils/dice-bear.js';
 import { tryCatch } from '$lib/utils/try-catch.js';
-import { setupSchema } from '$lib/shared/model/auth.zod.schema.js';
-import { createGenesisSuperadmin, createBundledGenesis } from '$lib/server/auth/escape-hatches.js';
+import { bundledAccountSchema, bundledSetupSchema, setupSchema } from '$lib/shared/model/auth.zod.schema.js';
+import { createGenesisSuperadmin, createBundledGenesis, createBundledMember } from '$lib/server/auth/escape-hatches.js';
+import { isHttpError } from '@sveltejs/kit';
 import { bundledInstallation } from '$lib/server/installation';
 import { isServedDomain } from '@doota/db/org-domains';
 import { getDb } from '@doota/db';
@@ -21,13 +22,12 @@ import { SETUP_TOKEN } from '$app/env/private';
  */
 export const setupRemoteFunction = form(
 	setupSchema,
-	async ({ name, email, password, setupToken, mailboxLocalPart }) => {
+	async ({ name, email, password, setupToken }) => {
 		if (!SETUP_TOKEN || setupToken !== SETUP_TOKEN) {
 			return { success: false, message: 'Invalid or missing setup token.' };
 		}
 		if (bundledInstallation(getRequestEvent().platform?.env)) {
-			await createBundledGenesis({ name, email, password, setupToken, mailboxLocalPart });
-			return { success: true, message: 'Administrateur et boîte créés. Connecte-toi, puis active la double authentification et une passkey.' };
+			return { success: false, message: 'Cette installation utilise la configuration PgMailCryP.' };
 		}
 
 		const db = getDb(getRequestEvent().platform?.env.DB!);
@@ -79,3 +79,21 @@ export const setupRemoteFunction = form(
 		};
 	}
 );
+
+/** Only fixed, user-facing refusals leave the server; anything else is generic. */
+async function bundledResult(create: () => Promise<{ accountId: string; address: string }>) {
+	try {
+		const { accountId, address } = await create();
+		return { success: true as const, accountId, address, message: '' };
+	} catch (cause) {
+		if (isHttpError(cause)) return { success: false as const, message: cause.body.message };
+		console.error('[pgmailcryp] account creation failed', cause instanceof Error ? cause.name : 'unknown');
+		return { success: false as const, message: 'La création du compte a échoué. Réessaie plus tard.' };
+	}
+}
+
+/** First PgMailCryP account: the administrator. The server draws its identifier. */
+export const bundledSetupRemote = form(bundledSetupSchema, (value) => bundledResult(() => createBundledGenesis(value)));
+
+/** Self-registration, only while the installer opened it. */
+export const registerRemote = form(bundledAccountSchema, (value) => bundledResult(() => createBundledMember(value)));

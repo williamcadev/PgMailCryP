@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { and, eq, isNull, lte, or } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, or } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '@doota/db/schema';
 import { buildPgpWire, pgpAddress, pgpRecipients, validatePgpCiphertext } from './pgp-wire';
 import { resolveRecipient } from './resolver';
 import { routingForHost } from '@doota/db/org-domains';
+import { blockedRecipients } from './send-scope';
 import { storePgpIncoming } from './pgp';
 import type { OutboundJob } from './outbound';
 
@@ -83,11 +84,20 @@ export async function deliverPgpSubmission(db: Db, env: PgpOutboundEnv, submissi
     return;
   }
   const recipients = await db.query.pgpOutboxRecipient.findMany({ where: eq(schema.pgpOutboxRecipient.submissionId, submissionId) });
+  // The administrator may close external sending after a message was queued.
+  const pending = recipients.filter((recipient) => ['queued', 'sending'].includes(recipient.status)).map((recipient) => recipient.address);
+  const blocked = new Set(await blockedRecipients(db, row.userId, box.orgId, pending));
+  if (blocked.size) {
+    await db.update(schema.pgpOutboxRecipient).set({ status: 'failed', errorCode: 'EXTERNAL_SEND_DISABLED', nextAttemptAt: null }).where(and(
+      eq(schema.pgpOutboxRecipient.submissionId, row.id), inArray(schema.pgpOutboxRecipient.address, [...blocked]),
+      or(eq(schema.pgpOutboxRecipient.status, 'queued'), and(eq(schema.pgpOutboxRecipient.status, 'sending'), or(isNull(schema.pgpOutboxRecipient.lastAttemptAt), lte(schema.pgpOutboxRecipient.lastAttemptAt, new Date(Date.now() - LEASE_MS))))),
+    ));
+  }
   const blob = await env.MAIL_RAW.get(row.r2Key);
   if (!blob) throw new Error('PGP_BLOB_UNAVAILABLE');
   const raw = new Uint8Array(await blob.arrayBuffer());
   for (const recipient of recipients) {
-    if (!['queued', 'sending'].includes(recipient.status)) continue;
+    if (!['queued', 'sending'].includes(recipient.status) || blocked.has(recipient.address)) continue;
     const now = new Date();
     if (recipient.nextAttemptAt && recipient.nextAttemptAt > now) continue;
     const claim = await db.update(schema.pgpOutboxRecipient).set({

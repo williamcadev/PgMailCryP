@@ -4,10 +4,13 @@
 </script>
 
 <script lang="ts">
-	// Doota mark — the icon-any artwork (white letter, deep-blue envelope) with no
-	// background badge. `size` auto-selects detail: chip lines ≥40, spine ≥17,
-	// bare below. `variant="mono"` inherits currentColor. On hover the letter
-	// lifts — it "emerges" a little further from the envelope.
+	// PgMailCryP mark: a padlock whose body is a sealed envelope (source and
+	// guide: assets/brand/pgmailcryp). The shackle follows currentColor, so it
+	// reads on light and dark surfaces; the envelope keeps the "Sceau" teal.
+	// `size` auto-selects detail: the keyhole seal appears at ≥24 px, and below
+	// 17 px the pixel-fitted variant (heavier strokes) is drawn.
+	// `variant="mono"` is a single currentColor ink with the flap knocked out.
+	// On hover the shackle lifts slightly, as if the lock were opening.
 	let {
 		size = 24,
 		variant,
@@ -20,66 +23,77 @@
 		class?: string;
 	} = $props();
 
-	const uid = `doota-mono-${seq++}`;
-	const kind = $derived(
-		variant === 'mono' ? 'mono' : size < 17 ? 'xs' : size < 24 ? 'sm' : size < 40 ? 'md' : 'full'
-	);
+	const uid = `pmc-mono-${seq++}`;
+	const micro = $derived(size < 17);
+	const detail = $derived(size >= 24);
 </script>
 
-<span class="doota-logo inline-flex items-center gap-2 leading-none {klass}">
-	{#if kind === 'mono'}
-		<svg width={size} height={size} viewBox="0 0 64 64" fill="currentColor" role="img" aria-label="Doota" class="shrink-0">
+<span class="pmc-logo inline-flex items-center gap-2 leading-none text-foreground {klass}">
+	<svg width={size} height={size} viewBox="0 0 64 64" fill="none" role="img" aria-label="PgMailCryP" class="shrink-0">
+		<g class="pmc-shackle">
+			{#if micro}
+				<path d="M21.5 30V20.5a10.5 10.5 0 0 1 21 0V30" stroke="currentColor" stroke-width="8" stroke-linecap="round" />
+			{:else}
+				<path d="M21 31V21a11 11 0 0 1 22 0v10" stroke="currentColor" stroke-width="6" stroke-linecap="round" />
+			{/if}
+		</g>
+		{#if variant === 'mono'}
 			<defs>
-				<mask id={uid}>
+				<mask id={uid} maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
 					<rect width="64" height="64" fill="white" />
-					<g transform="rotate(-9 32 22)"><rect x="16.5" y="5.5" width="31" height="30" rx="5.5" fill="black" /></g>
-					<g transform="rotate(4 32 46)"><path d="M10 34l22 13 22-13" fill="none" stroke="black" stroke-width="3" stroke-linejoin="round" /></g>
+					<path d="M15 33.5l17 12 17-12" stroke="black" stroke-width={micro ? 6 : 4} stroke-linecap="round" stroke-linejoin="round" />
+					{#if detail}
+						<circle cx="32" cy="46" r="4.2" fill="black" />
+						<rect x="30.4" y="46" width="3.2" height="6.5" rx="1.6" fill="black" />
+					{/if}
 				</mask>
 			</defs>
-			<g mask="url(#{uid})"><g transform="rotate(4 32 46)"><rect x="7" y="34" width="50" height="22" rx="7" /></g></g>
-			<g transform="rotate(-9 32 22)"><rect x="18" y="7" width="28" height="27" rx="4" /></g>
-		</svg>
-	{:else}
-		<svg width={size} height={size} viewBox="0 0 96 96" fill="none" role="img" aria-label="Doota" class="shrink-0">
-			<g transform="rotate(-9 48 33)">
-				<g class="doota-letter">
-					<rect x="28" y="16" width="40" height="39" rx="6" fill="#A9C8E8" />
-					<rect x="28" y="10" width="40" height="39" rx="6" fill="#FFFFFF" />
-					{#if kind === 'full'}
-						<rect x="35" y="17" width="6" height="18" rx="3" fill="#0E7AE6" />
-						<rect x="47" y="18" width="14" height="5" rx="2.5" fill="#B8C4D2" />
-						<rect x="47" y="27" width="10" height="5" rx="2.5" fill="#B8C4D2" />
-					{:else if kind === 'md' || kind === 'sm'}
-						<rect x="35" y="17" width="8" height="18" rx="4" fill="#0E7AE6" />
-					{/if}
-				</g>
+			<g mask="url(#{uid})">
+				{#if micro}
+					<rect x="8" y="27" width="48" height="31" rx="6" fill="currentColor" />
+				{:else}
+					<rect x="9" y="28" width="46" height="29" rx="6" fill="currentColor" />
+				{/if}
 			</g>
-			<g transform="rotate(4 48 68)">
-				<rect x="12" y="56" width="72" height="31" rx="10" fill="#083E75" />
-				<rect x="12" y="50" width="72" height="31" rx="10" fill="#0B5FB4" />
-				{#if kind !== 'xs'}<path d="M17 50l31 19 31-19z" fill="#1877D6" />{/if}
-			</g>
-		</svg>
-	{/if}
+		{:else}
+			{#if micro}
+				<rect x="8" y="27" width="48" height="31" rx="6" fill="#14B8A6" />
+			{:else}
+				<rect x="9" y="28" width="46" height="29" rx="6" fill="#14B8A6" />
+			{/if}
+			<path d="M15 33.5l17 12 17-12" stroke="#0B1220" stroke-width={micro ? 6 : 4} stroke-linecap="round" stroke-linejoin="round" />
+			{#if detail}
+				<circle cx="32" cy="46" r="4.2" fill="#0B1220" />
+				<rect x="30.4" y="46" width="3.2" height="6.5" rx="1.6" fill="#0B1220" />
+			{/if}
+		{/if}
+	</svg>
 	{#if wordmark}
-		<span class="font-heading font-extrabold tracking-tight text-foreground" style="font-size:{size * 0.72}px">Doota</span>
+		<span class="font-heading font-extrabold tracking-tight" style="font-size:{size * 0.72}px"
+			>PgMail<span class={variant === 'mono' ? '' : 'pmc-accent'}>CryP</span></span
+		>
 	{/if}
 </span>
 
 <style>
-	/* Micro-interaction: the letter emerges a little further on hover. Tokens fall
-	   back to sensible values outside the app's design system. */
-	.doota-letter {
+	/* "Sceau profond" on light surfaces, "Sceau clair" on dark ones (guide contrast ≥ 5:1). */
+	.pmc-accent {
+		color: #0f766e;
+	}
+	:global(.dark) .pmc-accent {
+		color: #5eead4;
+	}
+	.pmc-shackle {
 		transition: transform var(--dur-base, 200ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 	}
-	.doota-logo:hover .doota-letter {
-		transform: translateY(-3.5px);
+	.pmc-logo:hover .pmc-shackle {
+		transform: translateY(-2.5px);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.doota-letter {
+		.pmc-shackle {
 			transition: none;
 		}
-		.doota-logo:hover .doota-letter {
+		.pmc-logo:hover .pmc-shackle {
 			transform: none;
 		}
 	}

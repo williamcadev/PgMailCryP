@@ -28,7 +28,7 @@
             {data.bundledInstallation ? 'Protéger ton compte PgMailCryP' : 'Finish setting up'}
         </h1>
         <p class="text-muted-foreground text-sm">
-            {#if data.bundledInstallation}Active la double authentification et une passkey pour continuer. Tu créeras ensuite ta clé OpenPGP sur ton appareil.
+            {#if data.bundledInstallation}{data.torAccess ? 'Active la double authentification (TOTP) pour continuer. Enregistre aussi tes codes de secours.' : 'Active la double authentification et une passkey pour continuer.'} Tu créeras ensuite ta clé OpenPGP sur ton appareil.
             {:else}A few steps before you can access Doota. {doneCount} of {steps.length} done.{/if}
         </p>
         <div
@@ -117,7 +117,7 @@
                             enabled={data.account.twoFactorEnabled}
                             email={data.account.email}
                         />
-                        <PasskeyCard passkeys={data.passkeys} />
+                        {#if !data.torAccess}<PasskeyCard passkeys={data.passkeys} />{/if}
                     {/if}
                 </div>
             {/if}

@@ -3,8 +3,10 @@ import { error } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '@doota/db/schema';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
+import { memberSendPolicy, type MemberSend } from '@doota/mail-core/send-scope';
+import { writeMemberSend } from '$lib/server/auth/organization-settings';
 
-type InstallationEnv = { PGMAILCRYP_INSTALL_MODE?: string; PGMAILCRYP_DOMAIN?: string; PGP_SMTP_RELAY_URL?: string; PGP_SMTP_RELAY_TOKEN?: string };
+type InstallationEnv = { PGMAILCRYP_INSTALL_MODE?: string; PGMAILCRYP_DOMAIN?: string; PGMAILCRYP_WEB_ACCESS?: string; PGMAILCRYP_REGISTRATION?: string; PGP_SMTP_RELAY_URL?: string; PGP_SMTP_RELAY_TOKEN?: string };
 export function bundledInstallation(env: InstallationEnv | undefined) {
   if (!env?.PGMAILCRYP_INSTALL_MODE) return null;
   const domain = env.PGMAILCRYP_DOMAIN ?? '';
@@ -13,6 +15,15 @@ export function bundledInstallation(env: InstallationEnv | undefined) {
   }
   return { mode: 'isolated-local-test' as const, domain };
 }
+
+export const BUNDLED_ORG_ID = 'pgmailcryp-bundled';
+
+/** Self-registration is opened explicitly by the installer, never by default. */
+export function registrationOpen(env: InstallationEnv | undefined) { return !!bundledInstallation(env) && env?.PGMAILCRYP_REGISTRATION === 'open'; }
+
+/** Tor Browser disables passkeys. This value is owned by the server process and
+ * only drops the passkey: TOTP stays mandatory for elevated accounts. */
+export function torAccess(env: InstallationEnv | undefined) { return env?.PGMAILCRYP_WEB_ACCESS === 'tor-only'; }
 
 /** Only fixed health data crosses the bridge; never credentials or SMTP replies. */
 export async function transportHealth(env: InstallationEnv | undefined) {
@@ -27,16 +38,30 @@ export async function transportHealth(env: InstallationEnv | undefined) {
   } catch { return { state: 'unavailable' as const }; }
 }
 
-export async function installationStatus(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined) {
+/** The installation's superadmin, with every second factor this access mode allows. */
+async function requireInstallationAdmin(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined) {
   if (!userId) error(401, 'Authentification requise.');
   const actor = await db.query.user.findFirst({ where: eq(schema.user.id, userId) });
-  if (actor?.role !== 'superadmin' || !actor.twoFactorEnabled || !await db.$count(schema.passkey, eq(schema.passkey.userId, userId))) error(403, 'Administrateur avec double authentification et passkey requis.');
+  if (actor?.role !== 'superadmin' || !actor.twoFactorEnabled || (!torAccess(env) && !await db.$count(schema.passkey, eq(schema.passkey.userId, userId)))) error(403, torAccess(env) ? 'Administrateur avec double authentification requis.' : 'Administrateur avec double authentification et passkey requis.');
   const config = bundledInstallation(env);
   if (!config) error(404, 'Installation groupée non configurée.');
   const organization = await db.query.organization.findFirst({ where: eq(schema.organization.domain, config.domain) });
+  return { config, organization, actorId: userId };
+}
+
+/** Members write only to internal addresses until the administrator opens it. */
+export async function setMemberSend(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined, memberSend: MemberSend) {
+  const { organization } = await requireInstallationAdmin(db, userId, env);
+  if (!organization || memberSendPolicy(organization.metadata) === undefined) error(409, 'Termine la configuration initiale avant de choisir ce réglage.');
+  await writeMemberSend(db, organization, memberSend);
+  return { memberSend };
+}
+
+export async function installationStatus(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined) {
+  const { config, organization, actorId } = await requireInstallationAdmin(db, userId, env);
   const boxes = organization ? await db.select({ id: schema.mailbox.id, address: schema.mailbox.address, fingerprint: schema.mailboxPgpKey.fingerprint })
     .from(schema.mailbox).innerJoin(schema.mailboxAccess, eq(schema.mailboxAccess.mailboxId, schema.mailbox.id))
     .leftJoin(schema.mailboxPgpKey, eq(schema.mailboxPgpKey.mailboxId, schema.mailbox.id))
-    .where(and(eq(schema.mailbox.orgId, organization.id), eq(schema.mailboxAccess.userId, userId), eq(schema.mailbox.isPersonal, true), eq(schema.mailbox.isService, false), eq(schema.mailbox.isActive, true), eq(schema.mailboxAccess.canSend, true), eq(schema.mailboxAccess.assignedOnly, false))) : [];
-  return { ...config, transport: await transportHealth(env), mailboxes: boxes, domainConfigured: !!organization && organization.status === 'active' };
+    .where(and(eq(schema.mailbox.orgId, organization.id), eq(schema.mailboxAccess.userId, actorId), eq(schema.mailbox.isPersonal, true), eq(schema.mailbox.isService, false), eq(schema.mailbox.isActive, true), eq(schema.mailboxAccess.canSend, true), eq(schema.mailboxAccess.assignedOnly, false))) : [];
+  return { ...config, transport: await transportHealth(env), mailboxes: boxes, domainConfigured: !!organization && organization.status === 'active', memberSend: memberSendPolicy(organization?.metadata) ?? 'internal', registration: registrationOpen(env) };
 }

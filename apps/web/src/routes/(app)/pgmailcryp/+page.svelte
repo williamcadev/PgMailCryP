@@ -4,7 +4,7 @@
   import * as openpgp from 'openpgp';
   import { Button } from '$lib/components/ui/button/index.js';
   import { myMailboxes } from '$lib/rpc/mailbox.remote';
-  import { publishMailboxPgpKey, mailboxPgpPublicKey, pgpInbox, lookupPgpRecipient, pgpDrafts, savePgpDraft, deletePgpDraft, sendPgpMessage, pgpSent, retryPgpSend } from '$lib/rpc/pgp.remote';
+  import { publishMailboxPgpKey, mailboxPgpPublicKey, pgpInbox, pgpSendScope, lookupPgpRecipient, pgpDrafts, savePgpDraft, deletePgpDraft, sendPgpMessage, pgpSent, retryPgpSend } from '$lib/rpc/pgp.remote';
   import { bytesBase64, base64Bytes, decryptPgpDraft, encryptPgpDraft, encryptPgpMail, verifyContact, type PgpAttachment, type PgpCompose, type PgpContact } from '$lib/client/pgp-compose';
   import { decryptPgpMime, readPgpMime } from '$lib/client/pgp-inbox';
   import { loadDeviceKey, saveDeviceKey, loadPgpContacts, savePgpContacts, localPgpDrafts, saveLocalPgpDraft, removeLocalPgpDraft, type DevicePgpKey, type LocalPgpDraft } from '$lib/client/pgp-local';
@@ -12,6 +12,8 @@
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
+  // Tor Browser erases this device's storage on exit: an unexported key is lost.
+  let keyExported = $state(false), keyBackupConfirmed = $state(false);
   const boxesQuery = myMailboxes();
   const boxes = $derived((boxesQuery.current ?? []).filter((box) => box.isPersonal));
   let mailboxId = $state('');
@@ -20,6 +22,7 @@
   const inbox = $derived(mailboxId ? pgpInbox(mailboxId) : null);
   const drafts = $derived(mailboxId ? pgpDrafts(mailboxId) : null);
   const sent = $derived(mailboxId ? pgpSent(mailboxId) : null);
+  const scope = $derived(mailboxId ? pgpSendScope(mailboxId) : null);
   let deviceKey = $state<DevicePgpKey | null>(null);
   let unlocked: openpgp.PrivateKey | null = $state(null);
   let passphrase = $state('');
@@ -44,8 +47,9 @@
   let saveChain: Promise<boolean> = Promise.resolve(true);
 
   const parseAddresses = (value: string) => value.split(/[,;\n]/).map((part) => part.trim().toLowerCase()).filter(Boolean);
-  const message = (): PgpCompose => ({ from: box?.address ?? '', to: parseAddresses(toText), cc: parseAddresses(ccText), bcc: parseAddresses(bccText), subject, text, attachments: $state.snapshot(attachments), ...(inReplyTo ? { inReplyTo } : {}), ...(references ? { references } : {}) });
-  const fail = (cause: unknown) => { error = cause instanceof Error ? cause.message : 'Opération impossible.'; };
+  const message = (): PgpCompose => ({ from: box?.address ?? '', ...(box?.displayName ? { fromName: box.displayName } : {}), to: parseAddresses(toText), cc: parseAddresses(ccText), bcc: parseAddresses(bccText), subject, text, attachments: $state.snapshot(attachments), ...(inReplyTo ? { inReplyTo } : {}), ...(references ? { references } : {}) });
+  // Server refusals arrive as HTTP errors carrying their message in body.
+  const fail = (cause: unknown) => { const body = (cause as { body?: { message?: unknown } } | null)?.body; error = cause instanceof Error ? cause.message : typeof body?.message === 'string' ? body.message : 'Opération impossible.'; };
   async function refreshLocal() { if (mailboxId) localDrafts = await localPgpDrafts(data.user.id, mailboxId); }
   function clearCompose() {
     clearTimeout(saveTimer);
@@ -101,7 +105,7 @@
     const next = input.value;
     if (dirty && !await saveCurrent()) { input.value = mailboxId; return; }
     await saveChain;
-    epoch++; unlocked = null; deviceKey = null; passphrase = ''; received = null; error = ''; status = ''; clearCompose();
+    epoch++; unlocked = null; deviceKey = null; keyExported = keyBackupConfirmed = false; passphrase = ''; received = null; error = ''; status = ''; clearCompose();
     mailboxId = next;
     if (!next) { localDrafts = []; return; }
     try { deviceKey = loadDeviceKey(localStorage, data.user.id, next); await refreshLocal(); } catch (cause) { fail(cause); }
@@ -126,6 +130,7 @@
     const privateKey = await openpgp.readPrivateKey({ armoredKey: armored });
     const existing = await mailboxPgpPublicKey(mailboxId);
     if (existing && existing.fingerprint !== privateKey.getFingerprint().toUpperCase()) throw new Error('Cette clé ne correspond pas à la clé déjà publiée pour la boîte.');
+    keyExported = keyBackupConfirmed = false;
     deviceKey = await saveDeviceKey(localStorage, data.user.id, mailboxId, armored);
     unlocked = null; passphrase = '';
     status = 'Clé privée protégée enregistrée uniquement sur cet appareil. Exporte une sauvegarde.';
@@ -176,6 +181,7 @@
   }
   async function publish() {
     if (!deviceKey) return;
+    if (data.torAccess && !keyBackupConfirmed) { error = 'Sauvegarde d’abord ta clé privée chiffrée hors de Tor Browser.'; return; }
     busy = true; error = '';
     try { const key = await openpgp.readPrivateKey({ armoredKey: deviceKey.privateKeyArmored }); await publishMailboxPgpKey({ mailboxId, publicKeyArmored: key.toPublic().armor() }); status = 'Clé publique publiée. Les nouvelles réceptions se lisent dans cette messagerie.'; }
     catch (cause) { fail(cause); } finally { busy = false; }
@@ -229,6 +235,12 @@
       let item = pending;
       if (!item) {
         const value = message();
+        // Checked before encryption: a refused envelope must not become a pending send.
+        const limit = scope?.current;
+        if (limit?.internalOnly) {
+          const outside = [...value.to, ...value.cc, ...value.bcc].filter((address) => address.split('@').pop()?.toLowerCase() !== limit.domain);
+          if (outside.length) throw new Error(`L’administrateur de ce serveur limite l’envoi aux adresses @${limit.domain}. Retire : ${outside.join(', ')}`);
+        }
         const encrypted = await encryptPgpMail(value, unlocked, contacts, `<${draftId}@${box.address.split('@')[1]}>`);
         item = { scope: '', id: draftId, revision, ciphertext: encrypted.ciphertext, updatedAt: Date.now(), kind: 'pending', routing: { to: value.to, cc: value.cc, bcc: value.bcc } };
         await saveLocalPgpDraft(data.user.id, mailboxId, item); pending = item;
@@ -282,9 +294,11 @@
       {#if published?.current}<p class="break-all text-xs">Empreinte publiée : {published.current.fingerprint}</p>{/if}
       {#if !unlocked}<label class="grid gap-2 text-sm">Phrase de passe<input class="rounded-md border bg-background p-2" type="password" bind:value={passphrase} autocomplete="off" /></label>{/if}
       <div class="flex flex-wrap gap-2">
-        {#if deviceKey}{#if unlocked}<Button disabled={busy} onclick={lock}>Verrouiller</Button>{:else}<Button disabled={busy} onclick={unlock}>Déverrouiller</Button>{/if}<Button variant="outline" onclick={() => deviceKey && download('pgmailcryp-private-encrypted.asc', new TextEncoder().encode(deviceKey.privateKeyArmored))}>Sauvegarder la clé privée chiffrée</Button><Button variant="outline" onclick={() => deviceKey && download('pgmailcryp-public.asc', new TextEncoder().encode(deviceKey.publicKeyArmored))}>Exporter la clé publique</Button>{#if !published?.current}<Button disabled={busy} onclick={publish}>Activer cette boîte avec la clé publique</Button>{/if}
+        {#if deviceKey}{#if unlocked}<Button disabled={busy} onclick={lock}>Verrouiller</Button>{:else}<Button disabled={busy} onclick={unlock}>Déverrouiller</Button>{/if}<Button variant="outline" onclick={() => { if (!deviceKey) return; download('pgmailcryp-private-encrypted.asc', new TextEncoder().encode(deviceKey.privateKeyArmored)); keyExported = true; }}>Sauvegarder la clé privée chiffrée</Button><Button variant="outline" onclick={() => deviceKey && download('pgmailcryp-public.asc', new TextEncoder().encode(deviceKey.publicKeyArmored))}>Exporter la clé publique</Button>{#if !published?.current}<Button disabled={busy || (data.torAccess && !keyBackupConfirmed)} onclick={publish}>Activer cette boîte avec la clé publique</Button>{/if}
         {:else}<Button disabled={busy || passphrase.length < 12} onclick={generateKey}>Générer ma clé</Button>{#if legacyAvailable}<Button variant="outline" disabled={busy} onclick={importLegacy}>Récupérer la clé de l’ancien atelier</Button>{/if}{/if}
       </div>
+      {#if data.torAccess}<p class="rounded-md border border-destructive p-3 text-sm">Tor Browser efface cette clé, tes contacts et les copies locales à sa fermeture. Garde la clé privée chiffrée dans un fichier hors de Tor Browser, puis réimporte-la à chaque session. Sans ce fichier et sa phrase de passe, tes courriels seront définitivement illisibles.</p>
+        {#if deviceKey && !published?.current}<label class="flex items-start gap-2 text-sm"><input type="checkbox" bind:checked={keyBackupConfirmed} disabled={busy || !keyExported} />J’ai retrouvé le fichier de sauvegarde sur mon appareil et j’ai conservé sa phrase de passe.</label>{/if}{/if}
       {#if !deviceKey}<label class="grid gap-2 text-sm">Importer une clé privée (phrase de passe de 12 caractères minimum)<input type="file" accept=".asc,.pgp,.gpg" disabled={busy} onchange={importKey} /></label>{/if}
       <p class="text-xs text-muted-foreground">Clé privée protégée stockée par compte et boîte sur cet appareil. Aucun serveur ne peut la récupérer pour toi. La rotation de clé reste bloquée ; conserve ta sauvegarde.</p>
     </section>
@@ -299,6 +313,7 @@
     </div></details>
     {#if unlocked && published?.current}
       <section class="grid gap-3 rounded-xl border p-5"><h2 class="text-lg font-semibold">Écrire un message</h2>
+        {#if scope?.current?.internalOnly}<p class="text-sm text-muted-foreground" data-send-scope="internal">Sur ce serveur, tu peux écrire seulement aux adresses <strong>@{scope.current.domain}</strong>. L’administrateur décide d’ouvrir ou non l’envoi vers d’autres serveurs.</p>{/if}
         <fieldset disabled={busy || !!pending} class="grid gap-3">
           <label class="grid gap-2 text-sm">À (adresses séparées par des virgules)<input class="rounded-md border bg-background p-2" bind:value={toText} oninput={changed} /></label>
           <div class="grid gap-3 sm:grid-cols-2"><label class="grid gap-2 text-sm">Cc<input class="rounded-md border bg-background p-2" bind:value={ccText} oninput={changed} /></label><label class="grid gap-2 text-sm">Cci<input class="rounded-md border bg-background p-2" bind:value={bccText} oninput={changed} /></label></div>
@@ -325,7 +340,7 @@
       <label class="flex items-center gap-2 text-xs"><input type="checkbox" bind:checked={duplicateConfirmed} />Si l’acceptation SMTP est indéterminée, j’accepte qu’une nouvelle tentative puisse créer un doublon.</label>
     </section>
     {#if received}
-      <section class="grid gap-3 rounded-xl border p-5"><h2 class="text-lg font-semibold">{received.email.subject || '(sans objet)'}</h2><p class="text-sm">De : {received.email.from?.address ?? '(inconnu)'}</p>
+      <section class="grid gap-3 rounded-xl border p-5"><h2 class="text-lg font-semibold">{received.email.subject || '(sans objet)'}</h2><p class="text-sm">De : {received.email.from?.name ? `${received.email.from.name} <${received.email.from?.address ?? '?'}>` : received.email.from?.address ?? '(inconnu)'}</p>
         <p class="text-sm">{received.encryptedLayers ? 'Message chiffré par l’expéditeur.' : 'Courriel ordinaire : le serveur l’a vu avant le chiffrement de stockage.'}</p>
         <p class:font-semibold={received.signatureStatus === 'invalid'} class="text-sm">{received.signatureStatus === 'verified' ? `Signature vérifiée avec la clé comparée : ${received.signerFingerprint}` : received.signatureStatus === 'invalid' ? 'Signature invalide : ne pas faire confiance à ce contenu.' : received.signatureStatus === 'unverified' ? 'Signature présente mais identité non vérifiée. Compare et enregistre la clé du contact.' : 'Aucune signature de l’expéditeur.'}</p>
         <pre class="whitespace-pre-wrap break-words font-sans text-sm">{received.email.text || received.email.html || '(sans texte)'}</pre>

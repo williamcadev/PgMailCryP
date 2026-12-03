@@ -22,9 +22,10 @@ import type { Auth } from "$lib/server/auth.js";
 import type { ZoneOnboardStatus } from "$lib/server/cloudflare.js";
 import { SETUP_TOKEN } from '$app/env/private';
 import { error } from '@sveltejs/kit';
-import { bundledInstallation } from '$lib/server/installation';
+import { BUNDLED_ORG_ID, bundledInstallation, registrationOpen } from '$lib/server/installation';
+import { ACCOUNT_ID_LENGTH, generateAccountId } from '$lib/shared/account-id';
 import * as mail from '@doota/db/mail.schema';
-import { setupSchema } from '$lib/shared/model/auth.zod.schema';
+import { bundledAccountSchema, bundledSetupSchema } from '$lib/shared/model/auth.zod.schema';
 
 type Ctx = Awaited<Auth["$context"]>;
 type Db = DrizzleD1Database<typeof schema>;
@@ -91,49 +92,91 @@ export async function createGenesisSuperadmin(input: {
 }
 
 /**
+ * Create one bundled account: a server-drawn random identifier is both the
+ * login address and the personal mailbox (<id>@<domain>); the pseudo is only a
+ * display name. No external email is collected. The user and password are
+ * created first, then membership, mailbox and grant in one batch; any failure
+ * deletes the user so no half-created account can sign in.
+ */
+async function createBundledAccount(db: Db, domain: string, orgId: string, role: 'owner' | 'member', name: string, password: string) {
+  let accountId = '';
+  for (let attempt = 0; attempt < 8 && !accountId; attempt++) {
+    const candidate = generateAccountId();
+    const address = `${candidate}@${domain}`;
+    const taken = await db.query.user.findFirst({ where: eq(schema.user.email, address), columns: { id: true } })
+      ?? await db.query.mailbox.findFirst({ where: eq(mail.mailbox.address, address), columns: { id: true } });
+    if (!taken) accountId = candidate;
+  }
+  if (!accountId) error(503, 'Impossible de réserver un identifiant. Réessaie.');
+  const address = `${accountId}@${domain}`;
+  const { id } = await createGenesisSuperadmin({ name, email: address, password });
+  try {
+    const mailboxId = crypto.randomUUID();
+    await db.batch([
+      db.insert(schema.member).values({ id: crypto.randomUUID(), organizationId: orgId, userId: id, role, createdAt: new Date() }),
+      db.insert(mail.mailbox).values({ id: mailboxId, orgId, localPart: accountId, address, displayName: name, isPersonal: true, searchIndexed: false }),
+      db.insert(mail.mailboxAccess).values({ userId: id, mailboxId, canManage: true, canSend: true }),
+    ]);
+    return { id, mailboxId, accountId, address };
+  } catch (cause) {
+    const { ctx } = await reqCtx();
+    await ctx.internalAdapter.deleteUser(id);
+    throw cause;
+  }
+}
+
+/**
  * Bundled genesis, authorized by the deployer's one-time token and an empty DB.
  * No authenticated organization API exists yet. Reserve the organization before
  * creating the first user to fence concurrent setup requests, then atomically
  * attach ownership, personal mailbox and grant. "active" means LOCAL routing;
  * it does not assert public DNS or Cloudflare verification. MFA is not bypassed.
  */
-export async function createBundledGenesis(input: Parameters<typeof setupSchema.parse>[0]) {
-  const value = setupSchema.parse(input);
+export async function createBundledGenesis(input: Parameters<typeof bundledSetupSchema.parse>[0]) {
+  const value = bundledSetupSchema.parse(input);
   if (!SETUP_TOKEN || value.setupToken !== SETUP_TOKEN) error(403, 'Jeton de configuration invalide.');
   const { locals, platform } = getRequestEvent();
   const config = bundledInstallation(platform?.env);
-  if (!config || !value.mailboxLocalPart) error(400, 'Installation groupée ou adresse locale manquante.');
-  if (`${value.mailboxLocalPart}@${config.domain}`.length > 254) error(400, 'Adresse de messagerie trop longue.');
-  const emailDomain = value.email.toLowerCase().split('@')[1];
-  if (emailDomain === config.domain || emailDomain.endsWith(`.${config.domain}`)) error(400, 'Utilise une adresse de connexion externe au domaine installé.');
+  if (!config) error(400, 'Installation groupée non configurée.');
+  if (`${'x'.repeat(ACCOUNT_ID_LENGTH)}@${config.domain}`.length > 254) error(400, 'Adresse de messagerie trop longue.');
   const db = locals.db;
   if (await db.$count(schema.user)) error(409, 'La configuration initiale est déjà terminée.');
-  const orgId = 'pgmailcryp-bundled';
+  const orgId = BUNDLED_ORG_ID;
   const claim = await db.insert(schema.organization).values({ id: orgId, name: config.domain, slug: orgId, domain: config.domain, status: 'active', metadata: JSON.stringify({ mode: config.mode }), createdAt: new Date() }).onConflictDoNothing().returning();
   if (!claim.length) error(409, 'Une configuration est déjà en cours ou interrompue. Les données existantes sont conservées.');
   invalidateDomainCache();
-  let actorId: string | undefined;
   try {
-    actorId = (await createGenesisSuperadmin(value)).id;
-    const mailboxId = crypto.randomUUID();
-    await db.batch([
-      db.insert(schema.member).values({ id: crypto.randomUUID(), organizationId: orgId, userId: actorId, role: 'owner', createdAt: new Date() }),
-      db.insert(mail.mailbox).values({ id: mailboxId, orgId, localPart: value.mailboxLocalPart, address: `${value.mailboxLocalPart}@${config.domain}`, displayName: value.name, isPersonal: true, searchIndexed: false }),
-      db.insert(mail.mailboxAccess).values({ userId: actorId, mailboxId, canManage: true, canSend: true }),
-    ]);
-    return { id: actorId, mailboxId };
+    return await createBundledAccount(db, config.domain, orgId, 'owner', value.name, value.password);
   } catch (cause) {
-    // A failed account/password or batch must leave genesis retryable. If cleanup
-    // itself fails, stop and retain the reservation rather than create duplicates.
-    if (actorId) {
-      const { ctx } = await reqCtx();
-      await ctx.internalAdapter.deleteUser(actorId);
-    }
+    // A failed account must leave genesis retryable. If cleanup itself failed,
+    // stop and retain the reservation rather than create duplicates.
     if (await db.$count(schema.user)) throw cause;
     await db.delete(schema.organization).where(eq(schema.organization.id, orgId));
     invalidateDomainCache();
     throw cause;
   }
+}
+
+/** Accounts created per hour, for every visitor together: behind Tor all
+ * visitors share one address, so a per-IP limit would not separate them. */
+export const REGISTRATIONS_PER_HOUR = 10;
+
+/**
+ * Self-registration on a bundled installation the administrator opened
+ * (PGMAILCRYP_REGISTRATION=open). Reaching the page already required the Tor
+ * client key the administrator handed out. New accounts are plain members.
+ */
+export async function createBundledMember(input: Parameters<typeof bundledAccountSchema.parse>[0]) {
+  const value = bundledAccountSchema.parse(input);
+  const { locals, platform } = getRequestEvent();
+  const config = bundledInstallation(platform?.env);
+  if (!config || !registrationOpen(platform?.env)) error(403, 'Les inscriptions sont fermées sur ce serveur.');
+  const db = locals.db;
+  const org = await db.query.organization.findFirst({ where: eq(schema.organization.id, BUNDLED_ORG_ID), columns: { id: true, domain: true } });
+  if (!org || org.domain !== config.domain || !await db.$count(schema.user)) error(409, 'Ce serveur n’est pas encore configuré par son administrateur.');
+  const recent = await db.$count(schema.user, gt(schema.user.createdAt, new Date(Date.now() - 3_600_000)));
+  if (recent >= REGISTRATIONS_PER_HOUR) error(429, 'Trop de comptes créés depuis une heure. Réessaie plus tard.');
+  return createBundledAccount(db, config.domain, org.id, 'member', value.name, value.password);
 }
 
 // ---------------------------------------------------------------------------

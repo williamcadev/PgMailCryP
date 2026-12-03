@@ -13,6 +13,8 @@ declare global {
   interface Env {
     PGMAILCRYP_INSTALL_MODE?: "isolated-local-test";
     PGMAILCRYP_DOMAIN?: string;
+    PGMAILCRYP_WEB_ACCESS?: string;
+    PGMAILCRYP_REGISTRATION?: string;
     STALWART_INGRESS_TOKEN?: string;
     PGP_SMTP_RELAY_URL?: string;
     PGP_SMTP_RELAY_TOKEN?: string;

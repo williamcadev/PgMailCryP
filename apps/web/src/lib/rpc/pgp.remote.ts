@@ -9,12 +9,26 @@ import { resolveRecipient } from '@doota/mail-core/resolver';
 import { MAX_PGP_CIPHERTEXT_CHARS, validatePgpCiphertext } from '@doota/mail-core/pgp-wire';
 import { enqueuePgpSend } from '@doota/mail-core/pgp-outbound';
 import { requirePersonalPgpMailbox } from '$lib/server/pgp';
+import { blockedRecipients, internalOnly } from '@doota/mail-core/send-scope';
 
 async function requireMailboxAccess(mailboxId: string, send = false) {
 	const { locals } = getRequestEvent();
 	await requirePersonalPgpMailbox(locals.db, locals.user?.id, mailboxId, send);
 	return locals.db;
 }
+
+/** Refuse the whole message: a partial send would surprise the writer. */
+async function refuseBlocked(db: Parameters<typeof blockedRecipients>[0], userId: string, orgId: string, addresses: string[]) {
+	const blocked = await blockedRecipients(db, userId, orgId, addresses);
+	if (blocked.length) error(403, `L’administrateur de ce serveur limite l’envoi aux adresses internes. Refusé : ${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? '…' : ''}`);
+}
+
+/** Shown before writing, so members know which addresses they can reach. */
+export const pgpSendScope = query(z.string().min(1), async (mailboxId) => {
+	const { locals } = getRequestEvent();
+	const box = await requirePersonalPgpMailbox(locals.db, locals.user?.id, mailboxId);
+	return { internalOnly: await internalOnly(locals.db, locals.user!.id, box.orgId), domain: box.address.split('@')[1] };
+});
 
 export const mailboxPgpPublicKey = query(z.string().min(1), async (mailboxId) => {
 	const db = await requireMailboxAccess(mailboxId);
@@ -124,6 +138,7 @@ export const sendPgpMessage = command(z.object({
 	if (!env.MAIL_OUT_QUEUE) error(503, 'Outbound queue unavailable');
 	if (!input.to.length && !input.cc.length && !input.bcc.length) error(400, 'A recipient is required');
 	try { await validatePgpCiphertext(input.ciphertext); } catch { error(400, 'Only encrypted mail is accepted'); }
+	await refuseBlocked(locals.db, locals.user!.id, box.orgId, [...input.to, ...input.cc, ...input.bcc]);
 	try {
 		return await enqueuePgpSend(locals.db, env, { ...input, userId: locals.user!.id, from: box.address });
 	} catch (cause) {
@@ -144,6 +159,8 @@ export const retryPgpSend = command(z.object({ mailboxId: MailboxId, id: ObjectI
 	if (!row) error(404, 'Submission not found');
 	const states = await db.query.pgpOutboxRecipient.findMany({ where: eq(mail.pgpOutboxRecipient.submissionId, row.id) });
 	if (states.some((state) => state.status === 'uncertain') && !input.confirmPossibleDuplicate) error(409, 'SMTP acceptance is uncertain; a retry can duplicate delivery');
+	const box = await requirePersonalPgpMailbox(db, getRequestEvent().locals.user!.id, input.mailboxId, true);
+	await refuseBlocked(db, getRequestEvent().locals.user!.id, box.orgId, states.filter((state) => state.status === 'failed' || (input.confirmPossibleDuplicate && state.status === 'uncertain')).map((state) => state.address));
 	const env = pgpStorage();
 	await db.update(mail.pgpOutboxRecipient).set({ status: 'queued', attempts: 0, nextAttemptAt: null, errorCode: null, generation: sql`${mail.pgpOutboxRecipient.generation} + 1` }).where(and(eq(mail.pgpOutboxRecipient.submissionId, row.id), inArray(mail.pgpOutboxRecipient.status, input.confirmPossibleDuplicate ? ['failed', 'uncertain'] : ['failed'])));
 	// A generation is an explicit new attempt; previous accepted receipts remain immutable.

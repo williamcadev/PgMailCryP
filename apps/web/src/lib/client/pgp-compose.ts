@@ -5,6 +5,8 @@ import { MAX_PGP_ATTACHMENT_BYTES, MAX_PGP_WIRE_BYTES, buildPgpWire, pgpAddress,
 export type PgpAttachment = { name: string; contentType: string; base64: string };
 export type PgpCompose = {
   from: string; to: string[]; cc: string[]; bcc: string[];
+  /** Sender pseudo. Only in the encrypted protected headers, never the public envelope. */
+  fromName?: string;
   subject: string; text: string; attachments: PgpAttachment[];
   inReplyTo?: string; references?: string;
 };
@@ -54,8 +56,10 @@ export function buildProtectedMime(input: PgpCompose): Uint8Array {
       return `Content-Type: ${part.contentType}\r\nContent-Disposition: attachment; filename*=utf-8''${filename}\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap64(part.base64)}`;
     }),
   ];
+  const name = input.fromName?.trim() ?? '';
+  if (name.length > 40 || /[\p{Cc}\p{Cf}<>"@\\]/u.test(name)) throw new Error('Pseudo invalide.');
   return new TextEncoder().encode([
-    `From: ${from}`, `To: ${to.join(',\r\n ') || 'undisclosed-recipients:;'}`,
+    `From: ${name ? `${encodedHeader(name)} <${from}>` : from}`, `To: ${to.join(',\r\n ') || 'undisclosed-recipients:;'}`,
     ...(cc.length ? [`Cc: ${cc.join(',\r\n ')}`] : []), `Subject: ${encodedHeader(input.subject)}`,
     ...replyHeaders, 'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; protected-headers="v1"; boundary="${boundary}"`, '',

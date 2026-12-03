@@ -35,6 +35,18 @@ describe('browser OpenPGP compose and MIME reader', () => {
     }
     await expect(readPgpMime(sent.raw, eve)).rejects.toThrow();
   });
+  it('shows the sender pseudo only inside the encrypted headers and keeps signature verification', async () => {
+    const sent = await encryptPgpMail({ ...input(), fromName: 'Alice 🌿 Martin' }, alice, [bobContact]);
+    const envelope = new TextDecoder().decode(sent.raw);
+    expect(envelope).toMatch(/^From: alice@example\.test\r$/m);
+    expect(envelope).not.toContain('Alice');
+    const read = await readPgpMime(sent.raw, bob, { contacts: [aliceContact] });
+    expect(read.email.from).toMatchObject({ name: 'Alice 🌿 Martin', address: 'alice@example.test' });
+    expect(read.signatureStatus).toBe('verified');
+    for (const fromName of ['x <evil@example.test>', 'a\r\nBcc: eve@example.test', 'a'.repeat(41)]) {
+      await expect(encryptPgpMail({ ...input(), fromName }, alice, [bobContact])).rejects.toThrow('Pseudo invalide');
+    }
+  });
   it('hides BCC headers and key IDs while keeping the BCC recipient able to decrypt', async () => {
     const contact = await verifyContact('eve@example.test', eve.toPublic().armor(), eve.getFingerprint());
     const sent = await encryptPgpMail({ ...input(), bcc: ['eve@example.test'] }, alice, [bobContact, contact]);
