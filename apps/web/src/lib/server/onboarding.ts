@@ -36,7 +36,7 @@ type SessionUser = {
   twoFactorEnabled?: boolean | null;
 };
 
-/** Elevated accounts must hold both factors (TOTP + passkey). */
+/** Elevated accounts need TOTP and a passkey (TOTP alone in Tor mode). */
 export function isElevatedRole(role?: string | null): boolean {
   return role === "admin" || role === "superadmin";
 }
@@ -105,8 +105,9 @@ export async function orgTwoFactorGate(
 }
 
 const HOME_BY_ROLE: Record<string, string> = { superadmin: "/admin" };
-export function onboardingHome(role?: string | null): string {
-  return HOME_BY_ROLE[role ?? ""] ?? "/app";
+/** Bundled PgMailCryP members land on their OpenPGP mailbox, not Doota's inbox. */
+export function onboardingHome(role?: string | null, bundled = false): string {
+  return HOME_BY_ROLE[role ?? ""] ?? (bundled ? "/pgmailcryp" : "/app");
 }
 
 const DONE: OnboardingStatus = { steps: [], complete: true, nextStep: null };
@@ -128,6 +129,10 @@ export async function getOnboardingStatus(
   /** Org-2FA mandate past its grace deadline (Phase C): a plain member must
    * enroll TOTP too, so reopen secure-account for them like an elevated debt. */
   mustEnroll2fa = false,
+  /** False only in Tor mode, where Tor Browser disables passkeys. */
+  requirePasskey = true,
+  /** False on bundled PgMailCryP installations: accounts have no email at all. */
+  requireRecoveryEmail = true,
 ): Promise<OnboardingStatus> {
   // Onboarded users normally skip re-derivation, except an account owing a
   // security factor: elevated (2FA+passkey) or org-mandated 2FA reopens it.
@@ -155,7 +160,7 @@ export async function getOnboardingStatus(
   // password sign-in never consults passkeys, so an admin with a passkey but no
   // TOTP could be logged in with bare credentials — that exact hole shipped once.
   // An org-2FA member owes only TOTP (the mandate is "require 2FA", not a passkey).
-  const secured = !!fresh?.twoFactorEnabled && (isElevated ? passkeys > 0 : true);
+  const secured = !!fresh?.twoFactorEnabled && (isElevated && requirePasskey ? passkeys > 0 : true);
   const steps: OnboardingStep[] = [];
 
   // The super-admin onboards the first mail domain here: at genesis no domain is
@@ -179,7 +184,7 @@ export async function getOnboardingStatus(
   // verification is auto-sent once a domain is active (see above), and is a
   // non-blocking, deferred action. Their trust root is deploy access, and 2FA /
   // passkey below is the real gate, so the super-admin never has a verify step.
-  if (role !== "superadmin") {
+  if (role !== "superadmin" && requireRecoveryEmail) {
     steps.push({
       id: "verify-recovery",
       title: "Verify a recovery email",
@@ -202,7 +207,9 @@ export async function getOnboardingStatus(
     steps.push({
       id: "secure-account",
       title: "Secure your account",
-      description: isElevated
+      description: isElevated && !requirePasskey
+        ? "Admin accounts require two-factor authentication."
+        : isElevated
         ? "Admin accounts require both two-factor authentication and a passkey."
         : "Your organization requires two-factor authentication.",
       done: secured,

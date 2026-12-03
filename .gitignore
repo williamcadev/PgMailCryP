@@ -42,3 +42,8 @@ apps/web/static/file-viewer-runtime.iife.js
 
 # Raw capture output for docs screenshots
 .shots/
+
+# Private generated local test installations (tokens, storage and credentials).
+.pgmailcryp-local/
+apps/server/dist/
+apps/web/build-node/

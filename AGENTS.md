@@ -1,0 +1,64 @@
+# PgMailCryP: selected architecture
+
+The user selected the following architecture for the first functional version.
+Preserve it when continuing implementation, installation, recovery or upgrades.
+
+- Encrypt outgoing subject, body and attachments with OpenPGP on the sender's
+  device before transmission. Keep encrypted drafts and sent copies. Do not
+  silently fall back to server-readable compose or send paths.
+- Private OpenPGP keys and their passphrases stay on user devices. Provide
+  encrypted offline exports and independent contact fingerprint comparison.
+  Server TLS, DKIM and WireGuard keys are distinct server credentials.
+- Keep Stalwart, the application, durable mail queues and final message storage
+  on the installation's own server. For this installation that server is Lenovo.
+- The installer offers two Internet SMTP transports, chosen explicitly by each
+  administrator: direct (the user's router forwards TCP 25 and the ISP allows it
+  both ways) or an external VPS when port 25 cannot or should not be opened.
+  Keep both supported. Measure outgoing TCP 25 before accepting direct mode and
+  never infer incoming reachability from it. This installation uses the VPS.
+- The VPS mode is a network tunnel to an external public IP with bidirectional
+  TCP 25 and configurable PTR. WireGuard carries SMTP;
+  SMTP TLS terminates at Stalwart on the installation server, not at an email
+  gateway or reverse proxy on the external host.
+- Webmail access is private, through exactly one selected mode. This
+  installation uses a Tor v3 onion service with mandatory client authorization;
+  VPN-only HTTPS remains supported for other installations. Tor mode publishes
+  no web port or web DNS record: Tor reaches the application through a private
+  Unix socket. Never start an onion service without authorized clients. Do not
+  expose the webmail through Cloudflare Workers, Cloudflare Tunnel or an HTTP
+  reverse proxy. Cloudflare may be used for DNS only. Preserve local
+  authenticated SMTP ingress and health probes.
+- Bundled accounts never collect an email address. The server draws a random
+  identifier that is both the login and the mailbox (`<id>@<domain>`); the user
+  chooses only a pseudo, carried in the encrypted protected headers, never the
+  public SMTP envelope. Self-registration exists only when the installer opens
+  it (`--registration open`); this installation shares its server that way.
+  Members write only to the server's own addresses until the administrator
+  opens external sending (organization setting, enforced at send, retry and
+  delivery); administrators are never restricted.
+- Elevated accounts require password, TOTP and a passkey. Only Tor mode, where
+  Tor Browser disables passkeys, accepts password and TOTP without a passkey;
+  TOTP stays mandatory. Tor Browser erases device storage on exit, so require a
+  confirmed encrypted OpenPGP key export before publishing a key in Tor mode.
+- Minimize routing logs, never log bodies or credentials, and keep remote mail
+  content blocked by default. Retain durable, sanitized failure diagnostics.
+- The installer must configure and verify the selected components together.
+  Do not call a local-only mail test a functional Internet release. Verify real
+  incoming/outgoing SMTP, the selected Tor or VPN web access, relay denial, outage recovery and
+  device-side decryption before declaring the version functional.
+
+Existing Cloudflare and relay implementations remain legacy capabilities;
+their presence is not authorization to choose them for this installation.
+Do not promise perfect encryption or globally zero-access mail: an ordinary
+incoming email is visible at its receiving SMTP server before encryption,
+and SMTP routing metadata remains visible. Web-delivered cryptographic code
+also remains a trust boundary until an independently verifiable client exists.
+
+Keep installation domains, IPs, credentials, generated keys and user data out
+of Git. Back up existing native instances before upgrades or removal; preserve
+the exact recovery image and user-held OpenPGP key backups.
+
+Validation: `pnpm check`, `pnpm test`, and explicit integration/browser tests
+against disposable installations. Node 24 and Docker are available on Lenovo;
+the development Mac does not have Docker. Never use real user accounts for
+destructive authentication or key-publication tests.

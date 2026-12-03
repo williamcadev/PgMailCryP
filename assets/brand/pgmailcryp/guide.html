@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PgMailCryP — guide de marque</title>
+<link rel="icon" href="export/favicon/favicon.svg" type="image/svg+xml" />
+<style>
+	:root { --night:#0B1220; --night2:#18233A; --seal:#14B8A6; --deep:#0F766E; --light:#5EEAD4; --paper:#F6F8FB; }
+	* { box-sizing: border-box; }
+	body { margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--night); background: #fff; }
+	main { max-width: 980px; margin: 0 auto; padding: 48px 24px 80px; }
+	h1 { margin: 0 0 4px; font-size: 28px; } h2 { margin: 48px 0 12px; font-size: 20px; border-bottom: 1px solid #e3e8ef; padding-bottom: 6px; }
+	p.lead { color: #4a5568; margin-top: 0; }
+	.row { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+	.card { border: 1px solid #e3e8ef; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+	.card.dark { background: var(--night); color: var(--paper); border-color: var(--night); }
+	.card img { max-width: 100%; }
+	.card small { color: inherit; opacity: .7; }
+	.swatch { border-radius: 12px; overflow: hidden; border: 1px solid #e3e8ef; }
+	.swatch div:first-child { height: 84px; }
+	.swatch div:last-child { padding: 10px 12px; font-size: 14px; }
+	code { font: 13px ui-monospace, Menlo, monospace; background: #f1f4f8; padding: 1px 5px; border-radius: 4px; }
+	.card.dark code { background: var(--night2); color: var(--paper); }
+	table { border-collapse: collapse; width: 100%; font-size: 14px; } td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef1f5; }
+	.clear { position: relative; display: inline-block; padding: 16px; background: repeating-linear-gradient(45deg, #fde7e7 0 6px, #fff 6px 12px); outline: 1px dashed #e11; }
+	.clear img { display: block; background: #fff; }
+	.sizes { display: flex; align-items: end; gap: 20px; }
+	ul.dont li::marker { content: "✕  "; color: #c53030; } ul.do li::marker { content: "✓  "; color: var(--deep); }
+</style>
+</head>
+<body>
+<main>
+	<img src="svg/logotype.svg" alt="PgMailCryP" height="56" />
+	<h1 style="margin-top:24px">Guide de marque</h1>
+	<p class="lead">Le symbole est un cadenas dont le corps est une enveloppe scellée. Le rabat se ferme sur un sceau en forme de serrure : le courriel est chiffré sur l'appareil, avant l'envoi.</p>
+
+	<h2>Logo</h2>
+	<div class="row">
+		<div class="card"><img src="svg/logotype.svg" alt="" height="48" /><small>Clair — <code>svg/logotype.svg</code></small></div>
+		<div class="card dark"><img src="svg/logotype-dark.svg" alt="" height="48" /><small>Sombre — <code>svg/logotype-dark.svg</code></small></div>
+		<div class="card"><img src="svg/logotype-mono-black.svg" alt="" height="48" /><small>Monochrome noir</small></div>
+		<div class="card dark"><img src="svg/logotype-mono-white.svg" alt="" height="48" /><small>Monochrome blanc</small></div>
+	</div>
+	<div class="row" style="margin-top:16px">
+		<div class="card"><img src="svg/symbol.svg" alt="" height="72" /><small>Symbole — <code>symbol.svg</code></small></div>
+		<div class="card dark"><img src="svg/symbol-dark.svg" alt="" height="72" /><small>Symbole sombre</small></div>
+		<div class="card"><img src="svg/symbol-mono-black.svg" alt="" height="72" /><small>Monochrome (rabat et serrure évidés)</small></div>
+		<div class="card"><img src="svg/app-icon-rounded.svg" alt="" height="72" /><small>Tuile d'application</small></div>
+	</div>
+
+	<h2>Couleurs</h2>
+	<div class="row" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+		<div class="swatch"><div style="background:#0B1220"></div><div><b>Nuit</b><br><code>#0B1220</code><br>Fond des tuiles, thème</div></div>
+		<div class="swatch"><div style="background:#18233A"></div><div><b>Nuit 2</b><br><code>#18233A</code><br>Surfaces sombres</div></div>
+		<div class="swatch"><div style="background:#14B8A6"></div><div><b>Sceau</b><br><code>#14B8A6</code><br>Enveloppe, accent sur sombre</div></div>
+		<div class="swatch"><div style="background:#0F766E"></div><div><b>Sceau profond</b><br><code>#0F766E</code><br>Texte d'accent sur clair</div></div>
+		<div class="swatch"><div style="background:#5EEAD4"></div><div><b>Sceau clair</b><br><code>#5EEAD4</code><br>Texte d'accent sur sombre</div></div>
+		<div class="swatch"><div style="background:#F6F8FB"></div><div><b>Papier</b><br><code>#F6F8FB</code><br>Fond clair, anse sur sombre</div></div>
+	</div>
+	<table style="margin-top:16px">
+		<tr><th>Couple</th><th>Contraste</th><th>Usage</th></tr>
+		<tr><td>Nuit / Papier</td><td>17,6 : 1</td><td>Texte courant</td></tr>
+		<tr><td>Sceau clair / Nuit</td><td>12,7 : 1</td><td>Texte d'accent sur sombre</td></tr>
+		<tr><td>Sceau / Nuit</td><td>7,5 : 1</td><td>Symbole, icônes, éléments graphiques</td></tr>
+		<tr><td>Sceau profond / blanc</td><td>5,5 : 1</td><td>Texte d'accent sur clair</td></tr>
+		<tr><td>Sceau / blanc</td><td>2,5 : 1</td><td>À éviter pour du texte : graphisme uniquement</td></tr>
+	</table>
+
+	<h2>Marges et tailles minimales</h2>
+	<p>Zone de protection : laisser autour du logo un vide au moins égal à la <b>hauteur de l’anse du cadenas</b>, soit environ un tiers de la hauteur du symbole. Aucun texte ni bord ne doit y entrer.</p>
+	<span class="clear"><img src="svg/logotype.svg" alt="" height="48" /></span>
+	<div class="sizes" style="margin-top:24px">
+		<div><img src="export/favicon/favicon-16.png" width="16" height="16" alt="" /><br><small>16 px</small></div>
+		<div><img src="export/favicon/favicon-32.png" width="32" height="32" alt="" /><br><small>32 px</small></div>
+		<div><img src="svg/symbol.svg" width="48" height="48" alt="" /><br><small>48 px</small></div>
+		<div><img src="svg/logotype.svg" height="24" alt="" /><br><small>Logotype ≥ 120 px de large</small></div>
+	</div>
+	<p>Sous 24 px, utiliser <code>symbol-small.svg</code> : traits épaissis, sans la serrure. Il sert aux favicons 16 et 32 px.</p>
+
+	<h2>Usages</h2>
+	<div class="row">
+		<ul class="do">
+			<li>Version claire sur fond clair, version sombre sur fond Nuit ou sur une photo sombre.</li>
+			<li>Monochrome pour l'impression une couleur, la gravure et les badges de notification.</li>
+			<li>Sur un fond de couleur quelconque, poser le symbole dans sa tuile Nuit.</li>
+		</ul>
+		<ul class="dont">
+			<li>Pas de déformation, de rotation, d'ombre ni de contour ajouté.</li>
+			<li>Ne pas recolorer l'enveloppe hors palette ni séparer « PgMail » de « CryP ».</li>
+			<li>Ne pas associer le logo à un oignon, à un anneau de clé ou à un écusson : PgMailCryP ne reprend ni Tor, ni OpenPGP, ni Proton.</li>
+			<li>Ne pas promettre un chiffrement « parfait » ou « zéro accès » à côté du logo.</li>
+		</ul>
+	</div>
+
+	<h2>Typographie</h2>
+	<p>Le logotype est vectorisé à partir de Liberation Sans Bold (SIL OFL 1.1) : il ne dépend d'aucune police installée. Dans l'interface, la police de l'application reste celle de <code>apps/web</code>.</p>
+
+	<h2>Fichiers</h2>
+	<p>Sources : <code>scripts/build.mjs</code> (palette et géométrie) et <code>src/wordmark-paths.json</code>. Régénérer : <code>node assets/brand/pgmailcryp/scripts/build.mjs --web</code>. Le détail est dans <code>README.md</code>.</p>
+</main>
+</body>
+</html>

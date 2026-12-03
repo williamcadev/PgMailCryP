@@ -15,6 +15,11 @@
 	import { InputGroup, InputGroupAddon, InputGroupInput } from '$lib/components/ui/input-group';
 	import { Spinner } from '$lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
+	import { loginAddress } from '$lib/shared/account-id';
+
+	// Bundled PgMailCryP: sign in with the server-drawn identifier. Tor Browser
+	// has no passkeys and there is no email reset, so neither is offered.
+	let { account = null }: { account?: { domain: string; registration: boolean; tor: boolean } | null } = $props();
 
 	let email = $state(page?.url.searchParams.get('email') ?? '');
 	let password = $state('');
@@ -30,10 +35,12 @@
 	const shell = $derived(
 		step === 'credentials'
 			? {
-					title: 'Doota',
+					title: account ? 'PgMailCryP' : 'Doota',
 					description: page.url.searchParams.has('add')
 						? 'Add another account to this device.'
-						: 'Log in to your mailbox.'
+						: account
+							? `Connexion à ${account.domain}`
+							: 'Log in to your mailbox.'
 				}
 			: step === 'entering'
 				? { title: 'Doota', description: 'Signing you in…' }
@@ -58,8 +65,13 @@
 
 	async function loginPassword(e: SubmitEvent) {
 		e.preventDefault();
+		const address = account ? loginAddress(email, account.domain) : email;
+		if (!address) {
+			toast.error('Identifiant invalide : 10 caractères, lettres et chiffres.');
+			return;
+		}
 		loading = true;
-		const { data, error } = await authClient.signIn.email({ email, password });
+		const { data, error } = await authClient.signIn.email({ email: address, password });
 		loading = false;
 		if (error) {
 			toast.error(error.message ?? 'Login failed.');
@@ -109,6 +121,21 @@
 		<form onsubmit={loginPassword}>
 			<Field.Group>
 				<Field.Field>
+					{#if account}
+					<Field.Label>Identifiant</Field.Label>
+					<InputGroup>
+						<InputGroupInput
+							type="text"
+							placeholder="ex. k7q2m9xd4p"
+							bind:value={email}
+							required
+							autocapitalize="none"
+							spellcheck="false"
+							autocomplete="username"
+						/>
+						<InputGroupAddon align="inline-end">@{account.domain}</InputGroupAddon>
+					</InputGroup>
+					{:else}
 					<Field.Label>Email</Field.Label>
 					<InputGroup>
 						<InputGroupInput
@@ -123,6 +150,7 @@
 							<AtSignIcon />
 						</InputGroupAddon>
 					</InputGroup>
+					{/if}
 				</Field.Field>
 				<Field.Field>
 					<Field.Label>Password</Field.Label>
@@ -138,18 +166,30 @@
 							<Lock />
 						</InputGroupAddon>
 					</InputGroup>
+					{#if account}
+					<Field.Description>
+						Aucune réinitialisation par courriel. Les codes de secours remplacent l’application TOTP.
+					</Field.Description>
+					{:else}
 					<Field.Description>
 						<a href={resolve('/forgot-password')} class="underline underline-offset-4">
 							Forgot password?
 						</a>
 					</Field.Description>
+					{/if}
 				</Field.Field>
 				<Field.Field>
 					<Button class="w-full" type="submit" disabled={loading || passkeyLoading}>
 						{#if loading}<Spinner class="mr-1" />{/if}
-						{loading ? 'Checking…' : 'Log in'}
+						{loading ? (account ? 'Vérification…' : 'Checking…') : account ? 'Se connecter' : 'Log in'}
 					</Button>
 				</Field.Field>
+				{#if account?.registration}
+				<Field.Field>
+					<Button class="w-full" variant="outline" href="/inscription">Créer un compte</Button>
+				</Field.Field>
+				{/if}
+				{#if !account?.tor}
 				<Field.Separator>Or</Field.Separator>
 				<Field.Field>
 					<Button
@@ -163,6 +203,7 @@
 						{passkeyLoading ? 'Waiting for your passkey…' : 'Log in with passkey'}
 					</Button>
 				</Field.Field>
+				{/if}
 			</Field.Group>
 		</form>
 	{:else}

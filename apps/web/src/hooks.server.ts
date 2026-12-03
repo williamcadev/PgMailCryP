@@ -13,6 +13,7 @@ import {
   onboardingHome,
   orgTwoFactorGate,
 } from "$lib/server/onboarding.js";
+import { bundledInstallation, torAccess } from "$lib/server/installation.js";
 import { initLogLevel } from "@doota/mail-core/log";
 
 // Enabling Secure cookies renamed the auth cookies to `__Secure-better-auth.*`.
@@ -42,6 +43,12 @@ function expireLegacySessionCookies(request: Request, response: Response): void 
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
   if (building) return resolve(event);
+  // The native server installs its bindings before loading SvelteKit. This is
+  // process-owned configuration, never a header or field supplied by a client.
+  if (!event.platform?.env) {
+    const native = (globalThis as unknown as Record<symbol, (() => App.Platform) | undefined>)[Symbol.for('pgmailcryp.platform')];
+    if (native) event.platform = { ...event.platform, ...native() };
+  }
 
   // The better-auth admin plugin's HTTP routes (/api/auth/admin/*: set-role,
   // impersonate-user, ban, remove, etc.) are NOT used by the app — every
@@ -114,16 +121,19 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
       // Security mandate: an admin/superadmin whose session says 2FA is off can
       // be signed in with bare credentials — even if already onboarded, they go
       // back through the secure-account step before anything else is reachable.
+      const bundled = !!bundledInstallation(env);
       if (user.onboardedAt && !hasSecurityDebt(user) && !mustEnroll2fa) {
         // Fast path: finished. Don't let them wander back into the flow.
-        if (inOnboarding) redirect(302, onboardingHome(user.role));
+        if (inOnboarding) redirect(302, onboardingHome(user.role, bundled));
       } else {
-        const status = await getOnboardingStatus(db, user, mustEnroll2fa);
+        const status = await getOnboardingStatus(db, user, mustEnroll2fa, !torAccess(env), !bundled);
         if (status.complete) {
           await markOnboarded(auth, user.id);
           // First completion only (the 2FA-reopen path re-enters here with
           // onboardedAt already stamped — no duplicate mails).
-          if (!user.onboardedAt) {
+          // Bundled accounts have no external inbox: the welcome mail would be an
+          // unencrypted message to the user's own OpenPGP mailbox. Skip it.
+          if (!user.onboardedAt && !bundled) {
             await notifyOnboardingComplete(db, user.id).catch((e) =>
               console.error("[onboarding] completion mails failed", e),
             );
@@ -140,7 +150,7 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
             event.locals.session = refreshed.session;
             event.locals.user = refreshed.user;
           }
-          if (inOnboarding) redirect(302, onboardingHome(user.role));
+          if (inOnboarding) redirect(302, onboardingHome(user.role, bundled));
         } else {
           event.locals.onboarding = status;
           // Nothing else is reachable until onboarding is done.
@@ -159,10 +169,12 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
     // own frame-ancestors CSP).
     resolve: async (innerEvent) => {
       const response = await resolve(innerEvent);
-      response.headers.set(
-        "Strict-Transport-Security",
-        "max-age=63072000; includeSubDomains; preload",
-      );
+      const nativeTls = (event.platform?.env as unknown as { PGMAILCRYP_TLS_MODE?: string })?.PGMAILCRYP_TLS_MODE;
+      // A local certificate must not install a domain-wide HTTPS policy on
+      // localhost, which is also used by other independent test installations.
+      if (nativeTls !== 'local' && nativeTls !== 'disabled') {
+        response.headers.set("Strict-Transport-Security", nativeTls === 'provided' ? 'max-age=31536000' : 'max-age=63072000; includeSubDomains; preload');
+      }
       response.headers.set("X-Content-Type-Options", "nosniff");
       expireLegacySessionCookies(innerEvent.request, response);
       return response;

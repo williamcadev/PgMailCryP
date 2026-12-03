@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { redirect } from "@sveltejs/kit";
 import { getAuthz } from "$lib/server/authz.js";
+import { torAccess } from "$lib/server/installation.js";
 import { cachedSendIdentities } from "$lib/server/mail-cache.js";
 
 export const load = async ({ locals, platform }) => {
@@ -22,6 +23,7 @@ export const load = async ({ locals, platform }) => {
       role: user.role ?? "member",
       image: user.image ?? null,
     },
+    torAccess: torAccess(platform?.env),
     // Set by hooks.server.ts when this member's org now requires 2FA and they're
     // still inside the grace window — drives the nudge banner (docs/2fa.md).
     enroll2faBy: locals.enroll2faBy ?? null,

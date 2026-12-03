@@ -21,8 +21,25 @@ export const registerSchema = z.object({
 // The /setup wizard carries the one-time SETUP_TOKEN so the server can gate
 // genesis on deploy access (token) in addition to userCount === 0.
 export const setupSchema = registerSchema.extend({
-	setupToken: z.string().min(1, 'Setup token is required')
+	setupToken: z.string().min(1, 'Setup token is required'),
+	mailboxLocalPart: z.string().regex(/^(?!.*\.\.)[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/, 'Adresse locale invalide').optional()
 });
+
+// Bundled PgMailCryP accounts have no email login: the server draws a random
+// identifier (also the mailbox local part) and the person chooses only a pseudo.
+// No email recovery exists, so the password floor is higher than Doota's.
+export const Pseudo = z
+	.string()
+	.trim()
+	.min(1, 'Choisis un pseudo.')
+	.max(40, 'Le pseudo fait au plus 40 caractères.')
+	.refine((value) => !/[\p{Cc}\p{Cf}<>"@\\]/u.test(value), 'Le pseudo ne peut pas contenir < > " @ \\ ni de caractère de contrôle.');
+export const AccountPassword = z
+	.string()
+	.min(12, 'Le mot de passe fait au moins 12 caractères.')
+	.max(128, 'Le mot de passe fait au plus 128 caractères.');
+export const bundledAccountSchema = z.object({ name: Pseudo, password: AccountPassword });
+export const bundledSetupSchema = bundledAccountSchema.extend({ setupToken: z.string().min(1, 'Jeton de configuration requis.') });
 
 export const recoveryEmailSchema = z.object({
 	recoveryEmail: Email

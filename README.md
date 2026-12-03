@@ -1,182 +1,148 @@
-# PgMailCryP
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/pgmailcryp/svg/logotype-dark.svg">
+    <img src="assets/brand/pgmailcryp/svg/logotype.svg" alt="PgMailCryP" width="420">
+  </picture>
+</p>
 
-**Messagerie OpenPGP où la clé privée reste sur l’appareil de l’utilisateur.**
+<p align="center">
+  <strong>Messagerie OpenPGP auto-hébergée, anonyme et accessible par Tor.</strong><br>
+  Le chiffrement se fait sur ton appareil. Ta clé privée n’en sort jamais.
+</p>
 
-PgMailCryP est un fork en développement de Doota. Le projet conserve sa base
-SvelteKit et ses services mail, mais remplace progressivement le chiffrement
-connu du serveur par du chiffrement et du déchiffrement dans le navigateur.
-Chaque installation utilise **son propre domaine**, fourni à la configuration.
-Aucun domaine ni serveur personnel du développeur n’est imposé ou publié dans
-la configuration d’installation.
+<p align="center">
+  <img src="assets/brand/pgmailcryp/export/ios/icon-180.png" alt="" width="72">
+</p>
 
-> **État : développement et tests, pas encore une version de production.**
-> Le parcours expérimental se trouve sur la branche
-> [`codex/pgmailcryp-receive-pilot`](https://github.com/williamcadev/PgMailCryP/tree/codex/pgmailcryp-receive-pilot).
-> `main` conserve les fondations et cette présentation ; le code expérimental
-> et son installateur sont sur la branche ci-dessus.
+> **État : version de test en développement.** Ne l’utilise pas encore pour du
+> courrier important. Voir [Ce que le serveur peut encore voir](#ce-que-le-serveur-peut-encore-voir).
 
-## Ce qui change par rapport à Doota
+---
 
-Doota chiffre les messages au repos avec `MAIL_DEK`, un secret disponible dans
-les Workers. Ce mécanisme protège des copies de stockage, mais le serveur peut
-encore déchiffrer les données : il ne suffit pas pour l’objectif PgMailCryP.
+## En bref
 
-Le parcours expérimental ajoute :
+| | |
+| --- | --- |
+| 🔐 **Chiffré sur l’appareil** | Objet, texte et pièces jointes sont chiffrés en OpenPGP dans le navigateur avant d’être envoyés. Brouillons et copies envoyées restent chiffrés. |
+| 🕶️ **Comptes anonymes** | Aucun courriel externe demandé. Le serveur tire un identifiant aléatoire, qui sert à la connexion et d’adresse (`identifiant@ton-domaine`). Tu choisis seulement un pseudo, placé à l’intérieur du message chiffré. |
+| 🧅 **Webmail par Tor** | Adresse `.onion` avec autorisation client obligatoire : une clé d’accès par personne, retirable seule. Aucun port web ni DNS web publié. |
+| 🏠 **Auto-hébergé** | Application, serveur courriel [Stalwart](https://stalw.art), files d’envoi et données restent sur ton serveur, installés et vérifiés ensemble. |
+| 📮 **Deux transports SMTP** | Port 25 ouvert sur ta box, ou VPS externe relié par WireGuard si ton fournisseur bloque le port 25. TLS se termine sur ton serveur. |
+| 👥 **Serveur partageable** | L’administrateur peut ouvrir les inscriptions et décider si les membres écrivent seulement en interne ou aussi vers d’autres serveurs. |
 
-- génération et import de clés OpenPGP dans le navigateur ;
-- protection de la clé privée par une phrase de passe et sauvegarde locale
-  chiffrée, avec export de secours ;
-- publication de la clé publique d’une boîte personnelle autorisée ;
-- réception séparée : MIME et pièces jointes sont chiffrés avec cette clé
-  publique avant stockage, sans copie de contenu dans l’index de recherche ;
-- lecture et déchiffrement sur l’appareil, téléchargement des pièces jointes et
-  export du message ;
-- endpoint Stalwart authentifié, validation des entrées et erreurs permettant
-  les nouvelles tentatives de livraison ;
-- composition et signature sur l’appareil, chiffrement de l’objet, du corps et
-  des pièces jointes avant envoi ;
-- brouillons chiffrés locaux et synchronisés, copies envoyées, réponse et
-  transfert par le parcours OpenPGP ;
-- vérification des signatures avec des clés de contacts dont les empreintes
-  sont comparées indépendamment.
+## Comment ça marche
 
-Les boîtes partagées sont exclues de ce pilote : elles nécessitent une gestion
-multi-clés. Les anciens messages et les chemins Doota non remplacés restent
-soumis aux garanties Doota.
+```mermaid
+flowchart LR
+  subgraph Appareil["Ton appareil (Tor Browser)"]
+    K["Clé privée OpenPGP<br/>+ phrase de passe"]
+    C["Écrire, chiffrer, signer<br/>Déchiffrer, vérifier"]
+  end
+  subgraph Serveur["Ton serveur"]
+    T["Service onion Tor<br/>(clé d’accès client)"]
+    A["Application PgMailCryP"]
+    S["Stalwart<br/>SMTP + TLS"]
+  end
+  V["VPS facultatif<br/>(tunnel WireGuard)"]
+  I(("Internet<br/>SMTP"))
+  C -- "messages déjà chiffrés" --> T --> A --> S
+  S <-- "port 25 direct" --> I
+  S <-. "ou par tunnel" .-> V <-.-> I
+```
 
-## Parcours complet expérimental
+Le serveur stocke et transporte des messages qu’il ne peut pas lire. Un courriel
+ordinaire reçu de l’extérieur est chiffré avec ta clé publique dès son arrivée,
+puis déchiffré seulement sur ton appareil.
 
-La branche relie les étapes suivantes :
+## Installer
 
-1. Composer et signer sur l’appareil ; chiffrer l’objet, le corps et les pièces
-   jointes avant toute transmission au serveur.
-2. Conserver les brouillons chiffrés, sans corps ni noms de pièces jointes
-   lisibles dans les sauvegardes de composition.
-3. Envoyer le MIME OpenPGP via un transport SMTP, avec états et tentatives
-   durables par destinataire.
-4. Recevoir le courriel, stocker sa copie chiffrée, puis déchiffrer les couches
-   PGP/MIME et vérifier la signature dans le navigateur.
-5. Lire la copie envoyée, répondre et transférer par le même parcours chiffré.
-
-Il s’agit d’un jalon de test, sans release de production. Les limites et les
-contrats de stockage/transport sont détaillés dans [la documentation technique](https://github.com/williamcadev/PgMailCryP/blob/codex/pgmailcryp-receive-pilot/docs/pgmailcryp.md).
-
-## Installation groupée : PgMailCryP + Stalwart
-
-**Stalwart doit être installé avec le serveur PgMailCryP et préconfiguré pour
-communiquer avec lui.** Le pont SMTP fait partie de cet ensemble ; son raccordement
-ne doit pas être une étape laissée à deviner après l’installation.
-
-Chaque installation utilise le serveur choisi par son administrateur. L’ensemble
-regroupe l’application, Stalwart, le pont authentifié, les secrets de
-communication générés localement et un test de livraison.
-
-La base Doota utilise actuellement Workers, D1, R2, KV et Queues. Elle ne devient
-pas une application Linux autonome par une simple copie des sources. Le
-regroupement de test utilise Wrangler local dans Docker pour ces ressources,
-sans compte Cloudflare. Il ne configure ni MX ni autre DNS.
-
-### Installer la version de test isolée
-
-Prérequis : Linux, Docker Engine + Compose, Node.js 20.19+ pour l’installateur,
-accès aux registres et plusieurs Gio de mémoire disponibles pour construire.
-Le runtime conteneurisé fournit Node 24 et pnpm à la version verrouillée.
+Prérequis : un serveur Linux avec Docker Engine et Compose, Node.js 20.19+ pour
+l’installateur, et quelques Gio de mémoire pour la construction.
 
 ```sh
-git clone --branch codex/pgmailcryp-receive-pilot https://github.com/williamcadev/PgMailCryP.git
+git clone https://github.com/williamcadev/PgMailCryP.git
 cd PgMailCryP
-node infra/local/install.mjs --domain VOTRE_DOMAINE --state "$HOME/.pgmailcryp-test"
+node infra/server/install.mjs --domain TON_DOMAINE --state "$HOME/.pgmailcryp" \
+  --web-access tor --smtp-mode vps --registration closed
 ```
 
-L’installateur conserve un lien privé dans `setup-url.txt`, dans son dossier
-d’état. Sur une installation vide, ce lien ouvre l’écran PgMailCryP : nom,
-adresse de connexion externe, mot de passe et première adresse de messagerie.
-Le domaine vient de la configuration de l’installateur, sans appel Cloudflare.
-Après connexion, la double authentification et une passkey restent obligatoires
-pour l’administrateur. L’écran d’installation indique ensuite l’état du transport
-et conduit à la création de la clé OpenPGP **sur l’appareil**.
+L’installateur construit et démarre tout, vérifie l’adresse `.onion` sur le
+vrai réseau Tor, puis écrit dans le dossier d’état :
 
-L’option facultative `--test-accounts` crée plutôt Alice et Bob pour les tests
-automatisés, uniquement dans une instance vide. Elle ne crée pas d’administrateur.
-Leur présence verrouille le premier démarrage, comme tout compte existant.
-Un nouveau lancement conserve les secrets, comptes et volumes.
+- `setup-url.txt` : le lien privé de première configuration ;
+- `tor/client/access-key.txt` : ta clé d’accès Tor, à saisir dans Tor Browser.
 
-Depuis son poste, pour accéder au serveur distant :
+Ouvre le lien dans Tor Browser, choisis un pseudo et un mot de passe
+(12 caractères minimum), **note l’identifiant affiché**, active le TOTP, puis
+crée, exporte et publie ta clé OpenPGP.
+
+| Option | Rôle |
+| --- | --- |
+| `--smtp-mode direct\|vps\|local` | Transport SMTP Internet ([guide](docs/internet-smtp.md)) |
+| `--smtp-receive on` | Ouvre la réception Internet (certificat requis) |
+| `--smtp-send prepare`, puis `on` | Prépare l’envoi externe, puis l’ouvre une fois le DNS publié |
+| `--web-access tor` | Webmail par service onion ([détails](docs/native-server.md#accès-au-webmail-par-tor)) |
+| `--registration open\|closed` | Ouvre ou ferme `/inscription` (fermé par défaut) |
+
+### Inviter quelqu’un
 
 ```sh
-ssh -N -L 18787:127.0.0.1:18787 VOTRE_SERVEUR
+node infra/server/tor-access.mjs add NOM --state "$HOME/.pgmailcryp"     # crée sa clé Tor
+node infra/server/tor-access.mjs list --state "$HOME/.pgmailcryp"
+node infra/server/tor-access.mjs revoke NOM --state "$HOME/.pgmailcryp"  # lui retire l’accès
 ```
 
-Ouvrir ensuite `http://localhost:18787/pgmailcryp`. Remplacer `VOTRE_SERVEUR` et
-`VOTRE_DOMAINE` par les valeurs propres à cette installation.
-Les ports sont liés au loopback, les transports internes sont préconfigurés et
-les destinataires externes sont bloqués. Aucun envoi Internet n’est activé.
-Consulter [le guide d’installation](https://github.com/williamcadev/PgMailCryP/blob/codex/pgmailcryp-receive-pilot/infra/local/README.md)
-pour les identifiants, les profils de navigateur, l’arrêt et les limites.
+Remets-lui sa clé (`tor/client/NOM.key`) par un canal privé, avec l’adresse
+`.onion`. Si les inscriptions sont ouvertes, la personne crée son compte avec
+le bouton « Créer un compte ». Dans *Administration → Installation*, tu choisis
+si les membres peuvent écrire hors de ton serveur.
 
-Pour vérifier les sources avec Node.js 22.18+ et pnpm 11.29.0 :
+### Sauvegarder et mettre à jour
+
+Les [outils de maintenance](docs/backup-restore.md) font des sauvegardes
+chiffrées, des restaurations vérifiées et des mises à jour avec image de
+récupération. Les clés privées OpenPGP ne sont jamais sur le serveur : chaque
+personne exporte sa propre sauvegarde chiffrée.
+
+## Ce que le serveur peut encore voir
+
+PgMailCryP ne promet ni un chiffrement parfait ni un accès « zéro » global :
+
+- **Courriel ordinaire entrant :** le serveur SMTP qui le reçoit le voit en
+  clair avant de le chiffrer. TLS protège la liaison, pas contre ce serveur.
+- **Métadonnées :** expéditeur et destinataires de l’enveloppe SMTP, taille et
+  horaires restent visibles des serveurs. Le pseudo, lui, est dans la partie
+  chiffrée.
+- **Code web :** le code de chiffrement est livré par le serveur. Il reste un
+  point de confiance tant qu’aucun client vérifiable indépendamment n’existe.
+  Compare toujours les empreintes de clés par un autre canal.
+- **Tor Browser** efface la clé de l’appareil à la fermeture : réimporte ta
+  sauvegarde chiffrée à chaque session.
+
+## Développer
+
+Node.js 22.18+ et pnpm 11 :
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm check
 pnpm test
-node --test infra/local/*.test.mjs
 ```
 
-## Ce que le serveur peut encore voir
+Les tests d’intégration et de navigateur s’exécutent sur des installations
+jetables, jamais avec de vrais comptes. Ne commite jamais de domaine d’instance,
+d’adresse IP, de token, de mot de passe, de clé privée ni de phrase de passe.
 
-**Courriel ordinaire :** si l’auteur l’envoie sans chiffrement OpenPGP, le premier
-serveur SMTP reçoit son contenu lisible. Le chiffrer après réception protège le
-stockage mais ne supprime pas cet accès pendant l’ingress. TLS protège la liaison,
-pas contre le serveur qui la termine.
-
-**Courriel chiffré avant envoi :** le corps et les pièces jointes peuvent rester
-illisibles aux serveurs SMTP. L’enveloppe d’expédition et de destination, la
-taille, les horaires et certains en-têtes externes restent visibles. L’objet ne
-doit pas être supposé protégé avec tous les clients externes.
-
-Déplacer le chiffrement de réception vers Stalwart pourrait cacher le clair aux
-Workers, mais Stalwart le verrait encore. **Aucune garantie zero-access globale
-n’est annoncée** tant que réception, stockage, lecture, pièces jointes,
-brouillons, copies envoyées et caches ne sont pas tous couverts et vérifiés.
-Le code du navigateur fourni par le serveur reste également un élément de
-confiance ; les empreintes des clés doivent être comparées indépendamment.
-
-## Informations d’exploitation nécessaires
-
-- **À fournir pour chaque installation :** son domaine, ses noms d’hôtes, son
-  serveur et ses paramètres DNS. Aucun compte, domaine ou secret de notre
-  instance de test ne doit être repris automatiquement.
-- **Cloudflare :** compte et zone cibles, URL de l’application et ressources
-  réservées aux tests ; authentification via les outils ou secrets locaux.
-- **Stalwart :** version et image verrouillées par l’installation, routage SMTP
-  vers le pont PgMailCryP, acquittements et nouvelles tentatives conservés.
-- **Envoi externe éventuel :** fournisseur du relais, hôte, port, TLS et adresses
-  autorisées. Le raccordement dépendra du transport retenu.
-
-Ne jamais commiter de token Cloudflare, de mot de passe SMTP, de clé privée
-OpenPGP ou de phrase de passe. La clé privée OpenPGP n’est pas un secret à
-installer sur le serveur.
-
-## GitHub et déploiements
-
-Un push sur la branche expérimentale ne déclenche pas le workflow de déploiement
-Cloudflare du dépôt. Le workflow Doota hérité cible `main` et propose aussi un
-déclenchement manuel ; les mises à jour de présentation seules utilisent
-`[skip ci]`. Les éventuels Workers Builds se vérifient séparément dans le compte
-Cloudflare. L’installation locale n’est pas mise à jour automatiquement par un
-push GitHub.
+Documentation : [serveur natif](docs/native-server.md) ·
+[SMTP Internet](docs/internet-smtp.md) · [HTTPS](docs/https.md) ·
+[sauvegarde](docs/backup-restore.md) · [OpenPGP](docs/pgmailcryp.md) ·
+[identité visuelle](assets/brand/pgmailcryp/README.md)
 
 ## Origine et licence
 
-PgMailCryP s’appuie sur Doota, projet d’Ethercorps, sous licence Apache-2.0.
-La [documentation Doota d’origine](DOOTA_UPSTREAM_README.md) est conservée
-séparément pour référence. Ses fonctions, domaines et garanties historiques
-ne décrivent pas automatiquement PgMailCryP.
+PgMailCryP est dérivé de Doota, projet d’Ethercorps sous licence Apache-2.0
+([documentation d’origine](DOOTA_UPSTREAM_README.md)). Les fonctions et
+garanties historiques de Doota ne décrivent pas automatiquement PgMailCryP.
 
-Stalwart reste un composant distinct téléchargé depuis son image officielle.
-Sa version Community est sous AGPL-3.0, avec une licence commerciale proposée
-par Stalwart Labs. Ses licences, notices et sources restent celles du
-[projet Stalwart](https://github.com/stalwartlabs/stalwart/tree/v1.2.1/LICENSES).
-Une seule machine et une seule installation suffisent ; plusieurs services
-internes assurent l’application, le transport et leurs reprises indépendantes.
+[Stalwart](https://github.com/stalwartlabs/stalwart) reste un composant distinct,
+téléchargé depuis son image officielle. Sa version Community est sous AGPL-3.0.

@@ -58,6 +58,15 @@ describe("secure-account step — both factors mandatory for elevated roles", ()
     expect(status.steps.find((step) => step.id === "secure-account")?.done).toBe(false);
   });
 
+  it("Tor mode drops only the passkey: TOTP stays mandatory", async () => {
+    await seedAdmin({ twoFactorEnabled: false });
+    const admin = { id: "a1", role: "admin" };
+    expect((await getOnboardingStatus(db, admin, false, false)).nextStep).toBe("secure-account");
+    await db.update(schema.user).set({ twoFactorEnabled: true });
+    expect((await getOnboardingStatus(db, admin, false, false)).complete).toBe(true);
+    expect((await getOnboardingStatus(db, admin)).complete).toBe(false);
+  });
+
   it("TOTP + passkey completes the step", async () => {
     await seedAdmin({ twoFactorEnabled: true });
     await addPasskey("a1");
