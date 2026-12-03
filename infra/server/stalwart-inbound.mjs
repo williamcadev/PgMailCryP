@@ -5,13 +5,28 @@ import { createServer, connect } from 'node:tls';
 import { validateCertificate } from '../../apps/server/src/tls.mjs';
 import { validateInternetProfile } from './internet-profile.mjs';
 import { validateSmtpTunnel } from './smtp-tunnel.mjs';
+import { validateSmtpTransport } from './smtp-transport.mjs';
 import { stalwartClient } from '../local/stalwart-config.mjs';
 
-export function inboundPlan(profile, tunnel) {
-  profile = validateInternetProfile(profile); tunnel = validateSmtpTunnel(tunnel);
+/** `network` is an origin tunnel profile, or the direct SMTP transport. Both
+ * share the same TLS, recipient and relay gates on port 25. */
+export function inboundPlan(profile, network) {
+  profile = validateInternetProfile(profile);
+  let address = '0.0.0.0'; // Direct: private container namespace; Docker publishes one host IPv4.
+  if (network?.mode === 'direct') {
+    validateSmtpTransport(network);
+    if (profile.outbound.mode !== 'direct' || !profile.publicIPv4 || profile.publicIPv6) throw new Error('Direct inbound SMTP requires a public IPv4 and no IPv6');
+  } else address = tunnelAddress(profile, network);
+  return inboundRules(profile, address);
+}
+function tunnelAddress(profile, input) {
+  const tunnel = validateSmtpTunnel(input);
   if (profile.outbound.mode !== 'direct' || tunnel.role !== 'origin' || tunnel.publicIPv4 !== profile.publicIPv4 || profile.publicIPv6) throw new Error('Inbound SMTP requires the matching IPv4 direct tunnel');
+  return tunnel.originAddress;
+}
+function inboundRules(profile, address) {
   return {
-    listener: { name: 'pgmailcryp-internet', bind: { [`${tunnel.originAddress}:25`]: true }, protocol: 'smtp', useTls: true, implicitTls: false },
+    listener: { name: 'pgmailcryp-internet', bind: { [`${address}:25`]: true }, protocol: 'smtp', useTls: true, implicitTls: false },
     auth: { saslMechanisms: { match: { '0': { if: 'local_port == 1587', then: '[plain, login]' } }, else: '[]' }, require: { else: 'local_port != 1025 && local_port != 25' }, mustMatchSender: { else: `authenticated_as != 'pgmailcryp-transport@${profile.domain}'` } },
     mail: { isSenderAllowed: { else: "(local_port != 25 || is_tls) && (!is_empty(authenticated_as) || !key_exists('spam-block', sender_domain))" } },
     rcpt: { allowRelaying: { else: `!is_empty(authenticated_as) || (local_port == 25 && rcpt_domain == '${profile.domain}')` }, maxRecipients: { else: '50' } },

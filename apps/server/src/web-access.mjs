@@ -5,6 +5,11 @@ import { BlockList, isIP } from 'node:net';
 // Accept only private subnets so a typo cannot whitelist the public Internet.
 export function webAccessPolicy(access, tls) {
   if (access === undefined) return undefined; // Existing local test installations.
+  if (access?.mode === 'tor-only') {
+    if (tls) throw new Error('Tor web access uses its onion address without HTTPS');
+    // Tor reaches the separate Unix socket. No TCP peer can open the webmail.
+    return () => false;
+  }
   if (!access || access.mode !== 'vpn-only' || !Array.isArray(access.cidrs) || access.cidrs.length > 64) throw new Error('Invalid VPN web access policy');
   if (!tls) throw new Error('VPN web access requires HTTPS');
   const privateRanges = new BlockList();

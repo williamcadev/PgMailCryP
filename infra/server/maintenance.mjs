@@ -16,6 +16,7 @@ function run(command, args, capture = false) {
   });
 }
 const docker = (state, args, capture = false) => run('docker', ['compose', '-f', join(state, 'compose.json'), ...args], capture);
+const usesTor = (installation) => installation.webAccess?.mode === 'tor-only';
 function outside(path, state) { if (path === state || path.startsWith(state + sep)) throw new Error('Keep the backup and recovery key outside the installation state directory'); }
 async function absent(path) { try { await access(path); } catch (error) { if (error.code === 'ENOENT') return; throw error; } throw new Error('Destination already exists; refusing to overwrite'); }
 
@@ -31,24 +32,26 @@ export async function backup({ state, output, keyFile }) {
   try {
     await writeFile(join(lock, 'operation.json'), JSON.stringify({ operation: 'backup', pid: process.pid, started: new Date().toISOString() }), { mode: 0o600 });
     const services = JSON.parse('[' + (await docker(state, ['ps', '--format', 'json'], true)).split('\n').filter(Boolean).join(',') + ']');
-    for (const name of ['app', 'bridge', 'stalwart', ...(installation.smtpTunnel ? ['tunnel'] : [])]) if (!services.some((item) => item.Service === name && item.State === 'running')) throw new Error('Backup requires app, bridge and Stalwart running; restore their normal state first');
+    for (const name of ['app', 'bridge', 'stalwart', ...(installation.smtpTunnel ? ['tunnel'] : []), ...(usesTor(installation) ? ['tor'] : [])]) if (!services.some((item) => item.Service === name && item.State === 'running')) throw new Error('Backup requires app, bridge, Stalwart and the selected Tor or tunnel service running; restore their normal state first');
     const appId = await docker(state, ['ps', '-q', 'app'], true);
     const appImage = await run('docker', ['inspect', '--format', '{{.Image}}', appId], true);
     const tunnelId = installation.smtpTunnel ? await docker(state, ['ps', '-q', 'tunnel'], true) : undefined;
     const tunnelImage = tunnelId ? await run('docker', ['inspect', '--format', '{{.Image}}', tunnelId], true) : undefined;
+    const torId = usesTor(installation) ? await docker(state, ['ps', '-q', 'tor'], true) : undefined;
+    const torImage = torId ? await run('docker', ['inspect', '--format', '{{.Image}}', torId], true) : undefined;
     stage = await mkdtemp(join(dirname(output), '.pgmailcryp-snapshot-'));
     // Stop SMTP acceptance first, then the bridge, then the application. Services
     // already stopped by a partial failure are always restarted in finally.
-    for (const name of ['stalwart', 'bridge', 'app']) { stopped.push(name); await docker(state, ['stop', '-t', '40', name]); }
+    for (const name of [...(torId ? ['tor'] : []), 'stalwart', 'bridge', 'app']) { stopped.push(name); await docker(state, ['stop', '-t', '40', name]); }
     await docker(state, ['cp', 'app:/runtime', join(stage, 'state')]);
     await rm(join(stage, 'state', '.maintenance-lock'), { recursive: true, force: true });
     await docker(state, ['cp', 'stalwart:/etc/stalwart', join(stage, 'stalwart-config')]);
     await docker(state, ['cp', 'stalwart:/var/lib/stalwart', join(stage, 'stalwart-data')]);
     const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
-    await writeFile(join(stage, 'snapshot.json'), JSON.stringify({ version: 1, created: new Date().toISOString(), installation, appImage, ...(tunnelImage ? { tunnelImage } : {}), versions }), { mode: 0o600 });
+    await writeFile(join(stage, 'snapshot.json'), JSON.stringify({ version: 1, created: new Date().toISOString(), installation, appImage, ...(tunnelImage ? { tunnelImage } : {}), ...(torImage ? { torImage } : {}), versions }), { mode: 0o600 });
     // Release the outage before the potentially lengthy encryption step. The
     // copied snapshot is now independent of all live writers.
-    await docker(state, ['start', 'app', 'bridge', 'stalwart']); stopped.length = 0;
+    await docker(state, ['start', 'app', 'bridge', 'stalwart', ...(torId ? ['tor'] : [])]); stopped.length = 0;
     const verifier = fileURLToPath(new URL('./verify.mjs', import.meta.url));
     await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,source=${join(stage, 'state')},target=/runtime`, '--mount', `type=bind,source=${verifier},target=/verify.mjs,readonly`, appImage, 'node', '/verify.mjs']);
     return { ...await sealArchive(stage, output, key), appImage };
@@ -58,7 +61,7 @@ export async function backup({ state, output, keyFile }) {
   }
 }
 
-export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, renewLocalTls = false }) {
+export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, smtpBind, renewLocalTls = false }) {
   input = resolve(input); state = resolve(state); keyFile = resolve(keyFile);
   await absent(state); outside(input, state); outside(keyFile, state);
   const key = await recoveryKey(keyFile);
@@ -69,22 +72,26 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     const snapshot = join(stage, 'snapshot');
     const metadata = JSON.parse(await readFile(join(snapshot, 'snapshot.json'), 'utf8'));
     if (metadata.version !== 1 || metadata.installation?.runtime !== 'node' || !/^sha256:[a-f0-9]{64}$/.test(metadata.appImage)) throw new Error('Unsupported installation snapshot');
+    if (smtpBind && metadata.installation.smtpTransport?.mode !== 'direct') throw new Error('--smtp-bind only changes the server address of a direct SMTP snapshot');
     if (metadata.installation.smtpTunnel && !/^sha256:[a-f0-9]{64}$/.test(metadata.tunnelImage ?? '')) throw new Error('Snapshot is missing its exact SMTP tunnel image');
+    if (usesTor(metadata.installation) && !/^sha256:[a-f0-9]{64}$/.test(metadata.torImage ?? '')) throw new Error('Snapshot is missing its exact Tor image');
     const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
     if (JSON.stringify(metadata.versions) !== JSON.stringify(versions)) throw new Error('Restore using the source version of PgMailCryP before upgrading');
     // Preserve the exact application image for this first restore. Cross-host
     // recovery requires docker save/load until release images are published.
     await run('docker', ['image', 'inspect', metadata.appImage], true);
     if (metadata.installation.smtpTunnel) await run('docker', ['image', 'inspect', metadata.tunnelImage], true);
+    if (usesTor(metadata.installation)) await run('docker', ['image', 'inspect', metadata.torImage], true);
     await mkdir(state, { mode: 0o700 }); published = true;
     await cp(join(snapshot, 'state'), state, { recursive: true, force: false, errorOnExist: true });
     await rm(join(state, 'installation.json'));
-    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, smtpTunnel: metadata.installation.smtpTunnel, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
+    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, smtpSend: metadata.installation.smtpSend, registration: metadata.installation.registration, smtpTunnel: metadata.installation.smtpTunnel, smtpTransport: smtpBind ? { mode: 'direct', bindIPv4: smtpBind } : metadata.installation.smtpTransport, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
     await rm(join(state, 'setup-url.txt'), { force: true });
     if (installation.project === metadata.installation.project) throw new Error('Restore must use a distinct installation directory');
     await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);
     if (installation.smtpTunnel) await run('docker', ['tag', metadata.tunnelImage, `${installation.project}:smtp-tunnel`]);
-    await docker(state, ['create', 'network', ...(installation.smtpTunnel ? ['tunnel'] : []), 'app', 'bridge', 'stalwart']);
+    if (usesTor(installation)) await run('docker', ['tag', metadata.torImage, `${installation.project}:tor`]);
+    await docker(state, ['create', 'network', ...(installation.smtpTunnel ? ['tunnel'] : []), 'app', 'bridge', 'stalwart', ...(usesTor(installation) ? ['tor'] : [])]);
     // Empty new volumes only: no existing installation or volume is replaced.
     await docker(state, ['cp', `${join(snapshot, 'stalwart-config')}/.`, 'stalwart:/etc/stalwart']);
     await docker(state, ['cp', `${join(snapshot, 'stalwart-data')}/.`, 'stalwart:/var/lib/stalwart']);
@@ -125,7 +132,8 @@ export async function upgrade(options) {
     let ready = false;
     for (let attempt = 0; attempt < 60; attempt++) {
       try {
-        if (installation.tls) {
+        // An onion origin is only reachable through Tor: use the private probe.
+        if (installation.tls || usesTor(installation)) {
           await docker(state, ['exec', '-T', 'app', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz',{signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok||(await r.json()).runtime!=='node-sqlite')process.exitCode=1}).catch(()=>{process.exitCode=1})"], true); ready = true;
         } else { const response = await fetch(`${installation.origin}/healthz`, { signal: AbortSignal.timeout(2000) }); ready = response.ok && (await response.json()).runtime === 'node-sqlite'; }
       } catch { /* starting */ }
@@ -155,9 +163,9 @@ async function main() {
     console.log('Upgrade started successfully with a verified encrypted backup retained. Check SMTP delivery before reopening access.'); return;
   }
   if (command === 'restore' && flag('--state') && flag('--input') && flag('--key-file')) {
-    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), renewLocalTls: args.includes('--renew-local-tls') });
+    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), smtpBind: flag('--smtp-bind'), renewLocalTls: args.includes('--renew-local-tls') });
     console.log(`Restore integrity verified at ${result.origin}; services remain stopped. Start with docker compose -f STATE/compose.json up -d.`); return;
   }
-  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT]');
+  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT] [--smtp-bind SERVER_IPV4]');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch((error) => { console.error(error.message); process.exitCode = 1; });

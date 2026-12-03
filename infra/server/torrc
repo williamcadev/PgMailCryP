@@ -1,0 +1,7 @@
+# Onion service only: no SOCKS, control, relay or exit function.
+DataDirectory /var/lib/pgmailcryp-tor/data
+SocksPort 0
+SafeLogging 1
+Log notice stdout
+HiddenServiceDir /var/lib/pgmailcryp-tor/service
+HiddenServicePort 80 unix:/run/pgmailcryp-web/web.sock

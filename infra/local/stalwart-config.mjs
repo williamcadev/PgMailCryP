@@ -43,6 +43,13 @@ export async function bootstrapStalwart({ url, username, password, domain, crede
   return { restartRequired: true };
 }
 
+/** Local mail goes to the bridge. Anything else stays queued in Stalwart: the
+ * closed route points to a loopback port where nothing listens. */
+export const closedStrategy = (domain) => ({
+  route: { match: { '0': { if: `rcpt_domain == '${domain}'`, then: "'pgmailcryp-ingress'" } }, else: "'pgmailcryp-closed'" },
+  tls: { else: "'pgmailcryp-loopback'" },
+});
+
 /** Test install only: all SMTP binds are loopback in the application's network namespace. */
 export async function configureStalwart({ url, domain, credentialFile, smtpPasswordFile, ingressPasswordFile }) {
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(domain)) throw new Error('Invalid test domain');
@@ -73,10 +80,8 @@ export async function configureStalwart({ url, domain, credentialFile, smtpPassw
   });
   await upsert('MtaRoute', { '@type': 'Relay', name: 'pgmailcryp-ingress', host: '127.0.0.1', port: 2525, protocol: 'smtp', implicitTls: false, allowInvalidCerts: false, authUsername: 'stalwart', authSecret: { '@type': 'Value', secret: ingressPassword } });
   await upsert('MtaTlsStrategy', { name: 'pgmailcryp-loopback', startTls: 'disable', dane: 'disable', mtaSts: 'disable' });
-  await singleton('MtaOutboundStrategy', {
-    route: { match: { '0': { if: `rcpt_domain == '${domain}'`, then: "'pgmailcryp-ingress'" } }, else: "'mx'" },
-    tls: { match: { '0': { if: `rcpt_domain == '${domain}'`, then: "'pgmailcryp-loopback'" } }, else: "'default'" },
-  });
+  await upsert('MtaRoute', { '@type': 'Relay', name: 'pgmailcryp-closed', host: '127.0.0.1', port: 9, protocol: 'smtp', implicitTls: false, allowInvalidCerts: false });
+  await singleton('MtaOutboundStrategy', closedStrategy(domain));
   await singleton('MtaStageAuth', {
     saslMechanisms: { else: '[plain, login]' },
     require: { else: 'local_port != 1025' },
@@ -84,6 +89,12 @@ export async function configureStalwart({ url, domain, credentialFile, smtpPassw
   });
   await singleton('MtaStageRcpt', { allowRelaying: { else: '!is_empty(authenticated_as)' }, maxRecipients: { else: '50' } });
   await singleton('MtaStageData', { enableSpamFilter: { else: 'false' }, maxMessageSize: { else: '10485760' }, dkimSignDomain: { else: 'false' } });
+  // Stalwart's default reports tell third parties about received mail, in
+  // server-readable messages. Failure notices (DSN) are kept.
+  await singleton('DmarcReportSettings', { aggregateSendFrequency: { else: 'disable' }, failureSendFrequency: { else: 'false' } });
+  await singleton('TlsReportSettings', { sendFrequency: { else: 'disable' } });
+  for (const object of ['DkimReportSettings', 'SpfReportSettings']) await singleton(object, { sendFrequency: { else: 'false' } });
+  await singleton('ReportSettings', { inboundReportAddresses: {} });
   const listeners = [
     { name: 'pgmailcryp-smtp', bind: { '127.0.0.1:1025': true }, protocol: 'smtp', useTls: false, implicitTls: false },
     { name: 'pgmailcryp-submit', bind: { '127.0.0.1:1587': true }, protocol: 'smtp', useTls: false, implicitTls: false },

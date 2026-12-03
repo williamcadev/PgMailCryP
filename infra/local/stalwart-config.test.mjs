@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configureStalwart } from './stalwart-config.mjs';
+import { closedStrategy, configureStalwart } from './stalwart-config.mjs';
 
 test('a second installation pass preserves Stalwart identities without patching immutable names', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'pgp-stalwart-'));
@@ -48,5 +48,8 @@ test('a second installation pass preserves Stalwart identities without patching 
     await configureStalwart(config);
     assert.deepEqual(ids(), originalIds);
     assert.equal(objects.get('NetworkListener').size, 3);
+    // Without explicit sending, no expression may reach Internet MX servers.
+    assert.ok([...objects.get('MtaRoute').values()].some((item) => item.name === 'pgmailcryp-closed' && item.host === '127.0.0.1'));
+    assert.ok(!/'(?:mx|default|pgmailcryp-internet)'/.test(JSON.stringify(closedStrategy('example.net'))));
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

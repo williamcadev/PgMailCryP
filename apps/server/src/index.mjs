@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFile } from 'node:fs/promises';
+import { chmod, readFile, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createPlatform } from './platform.mjs';
@@ -19,6 +19,9 @@ const variables = {
   PGMAILCRYP_DOMAIN: installation.domain, PGP_LOCAL_DELIVERY: 'smtp',
   PGP_SMTP_RELAY_URL: 'http://127.0.0.1:8788/send', LOG_LEVEL: 'warn',
   PGMAILCRYP_TLS_MODE: installation.tls?.mode ?? 'disabled',
+  PGMAILCRYP_WEB_ACCESS: installation.webAccess?.mode ?? 'local',
+  // Closed unless the installer recorded an explicit opening.
+  PGMAILCRYP_REGISTRATION: installation.registration === 'open' ? 'open' : 'closed',
 };
 // SvelteKit explicit env variables are initialized from process.env by adapter-node.
 for (const [key, value] of Object.entries({ ...secrets, ...variables })) process.env[key] = String(value);
@@ -44,6 +47,14 @@ const cron = setInterval(() => { if (sweeping) return; sweeping = true; track(Pr
 const listeners = createListeners(handler, { tls, webAccess: installation.webAccess, hsts: installation.tls?.mode === 'provided', trustLoopbackProxy: process.env.PGMAILCRYP_TRUST_LOOPBACK_PROXY === '1' });
 listeners.http.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => console.log('PgMailCryP internal HTTP ready'));
 if (listeners.https) listeners.https.listen(Number(process.env.TLS_PORT ?? 8443), process.env.HOST ?? '127.0.0.1', () => console.log('PgMailCryP HTTPS ready'));
+if (listeners.onion) {
+  const socket = process.env.PGMAILCRYP_ONION_SOCKET ?? '/run/pgmailcryp-web/web.sock';
+  await rm(socket, { force: true }); // Left behind by an abrupt stop.
+  await new Promise((accept, reject) => { listeners.onion.once('error', reject); listeners.onion.listen(socket, accept); });
+  // Its private volume is mounted only here and, read-only, in the Tor container.
+  await chmod(socket, 0o666);
+  console.log('PgMailCryP onion socket ready');
+}
 let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   if (stopping) return; stopping = true;

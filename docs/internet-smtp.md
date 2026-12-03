@@ -5,6 +5,204 @@ machine que PgMailCryP : réception, file durable, envoi, nouvelles tentatives e
 signature DKIM. Un relais ou un VPS n’est pas une dépendance obligatoire. La
 connexion Internet de la machine doit cependant permettre le transport choisi.
 
+## Choisir le transport : port 25 de la box ou VPS
+
+| | Direct (`direct`) | VPS externe (`vps`) |
+| --- | --- | --- |
+| Box et routeurs | TCP 25 redirigé jusqu'au serveur | aucun port à ouvrir |
+| Fournisseur Internet | port 25 permis en entrée **et** en sortie, IPv4 publique | aucune exigence sur le port 25 |
+| PTR | à obtenir du fournisseur Internet | réglé chez l'hébergeur du VPS |
+| Coût | aucun serveur externe | location du VPS |
+| Courriels, TLS, clés | sur le serveur de l'installation | identique : le VPS transporte des paquets chiffrés par WireGuard, sans terminer TLS |
+
+Les métadonnées SMTP et les éventuels échanges sans TLS restent visibles pour
+le réseau traversé, donc aussi pour l'hébergeur du VPS. Le listener de réception
+exige TLS avant `MAIL FROM` dans les deux modes. Une adresse IP résidentielle,
+même avec le port 25 ouvert, peut être refusée par certains destinataires ;
+une IPv4 fixe et un PTR cohérent sont nécessaires pour une livraison fiable.
+
+Dans un terminal, une **nouvelle** installation mesure le port 25 sortant puis
+demande de choisir entre direct, VPS et test local. Le mode direct est refusé si
+ce port est bloqué ou si le test est indéterminé. Sans terminal interactif, le
+mode local est conservé, sauf choix explicite. Les deux modes Internet exigent
+HTTPS dès la première installation ([procédure](https.md)).
+
+```sh
+# Direct : adresse IPv4 du serveur sur le réseau local
+node infra/server/install.mjs --domain example.net --https \
+  --smtp-mode direct --smtp-bind 192.168.1.20
+
+# VPS
+node infra/server/install.mjs --domain example.net --https \
+  --smtp-mode vps --vps-ip 203.0.113.10 --vps-interface ens3 \
+  --vps-public-key CLE_PUBLIQUE_DU_VPS
+```
+
+Sur une installation existante, changer de mode ou de profil exige aussi
+`--backup-output` et `--recovery-key`. Le transport précédent est alors retiré ;
+les volumes et la clé WireGuard du serveur sont conservés. Sans option, une
+réinstallation garde le mode en place. Pour restaurer une sauvegarde en mode
+direct sur un serveur ayant une autre adresse, ajouter `--smtp-bind` à la
+commande de restauration.
+
+### Tester le port 25 avant d'installer
+
+```sh
+node infra/server/smtp-probe.mjs outbound
+```
+
+`open` : au moins un grand fournisseur a répondu. `filtered` : le SMTP sur le
+port 587 répond, mais pas le port 25. `unknown` : impossible de conclure. La
+sonde lit seulement la bannière de serveurs Google, Microsoft et Yahoo, sans
+envoyer de commande SMTP ni de courriel. Elle ne désigne pas l'équipement qui
+bloque et **ne prouve rien sur le port 25 entrant**.
+
+Pour l'entrée, créer la redirection dans la box (et chaque routeur), puis lancer
+sur le serveur, tant que rien n'utilise ce port :
+
+```sh
+sudo node infra/server/smtp-probe.mjs listen --bind 192.168.1.20
+```
+
+Exécuter ensuite la commande `inbound` affichée **depuis un autre réseau**. Son
+code unique prouve que c'est ce serveur qui a répondu. Depuis la maison, le
+bouclage NAT peut donner un faux succès. L'écoute s'arrête après cinq minutes.
+
+### Préparer le VPS
+
+Utiliser un VPS **dédié** (Debian 13 conseillé). L'installateur affiche la
+commande qui crée la clé du VPS ; seule sa clé publique est à fournir. Il écrit
+ensuite `network/vps` dans le dossier d'état, sans aucune clé privée. Copier ce
+dossier sur le VPS et y exécuter `sudo sh install.sh` : profil, pare-feu,
+réglages noyau et services persistants sont installés ensemble.
+
+Ce pare-feu refuse les autres connexions entrantes vers le VPS. Si SSH n'utilise
+pas le port 22, passer `--vps-ssh-port` à l'installateur avant de copier le
+dossier, et vérifier une seconde connexion SSH avant de fermer la première.
+Autoriser aussi ces ports dans un éventuel pare-feu de l'hébergeur.
+
+Le choix prépare le réseau mais **n'ouvre pas la réception** : le listener, le
+MX et le SPF restent retenus. En mode direct, une redirection sans listener ne
+reçoit donc aucun courriel.
+
+### Ouvrir ou fermer la réception
+
+Relancer l'installateur avec le profil privé décrit plus bas et un certificat
+publiquement reconnu pour `smtpHostname` (chaîne complète, clé `chmod 600`) :
+
+```sh
+node infra/server/install.mjs --domain example.net --state /CHEMIN/ETAT \
+  --smtp-receive on --internet-profile /CHEMIN_PRIVE/profile.json \
+  --smtp-cert /CHEMIN_PRIVE/fullchain.pem --smtp-key /CHEMIN_PRIVE/privkey.pem
+```
+
+Sur une installation existante, sauvegarder d'abord ([procédure](backup-restore.md)).
+Le profil, le certificat et leur accord avec le transport choisi sont contrôlés
+**avant** toute modification. Après l'ouverture, l'installateur interroge le
+vrai serveur : expéditeur refusé sans TLS, certificat attendu, aucune
+authentification annoncée et relais refusé. Si un contrôle échoue, le listener
+est retiré et Stalwart redémarré ; si cette fermeture ne peut pas être
+confirmée, la commande pour arrêter Stalwart est affichée.
+
+Les réglages sont conservés dans `smtp-receive`, dans le dossier d'état et ses
+sauvegardes. Une réinstallation ferme brièvement la réception puis la rouvre ;
+un certificat expiré bloque la commande avant toute modification.
+`--smtp-receive off` ferme la réception. Passer au transport local exige cette
+option. **Retirer ou adapter le MX avant une fermeture durable** : les serveurs
+expéditeurs réessaient pendant une durée limitée.
+
+Cette étape ne publie pas le MX ou le SPF et n'active pas l'envoi externe de
+l'application. Si la livraison d'un message déjà accepté échoue définitivement,
+Stalwart peut néanmoins tenter d'envoyer un avis d'échec à son expéditeur.
+
+### Préparer puis ouvrir l'envoi externe
+
+L'envoi externe est **fermé par défaut**. Le pont limite alors les destinataires
+au domaine installé. Dans Stalwart, la route externe pointe vers un port
+loopback fermé : un message qui y parvient quand même reste en attente, sans
+contact avec un MX. Cette route doit être réouverte avant l'expiration de la
+file d'attente pour qu'il parte.
+
+Les commandes ci-dessous supposent que la réception est déjà ouverte : les avis
+d'échec reviennent par SMTP. Ajouter `--port` si l'installation utilise un port
+différent.
+
+```sh
+# 1. Créer la clé DKIM et la liste DNS. Rien ne part.
+node infra/server/install.mjs --domain VOTRE_DOMAINE --state STATE --smtp-send prepare
+```
+
+2. Publier à la main les enregistrements de `STATE/smtp-send/dns.json` : A, SPF,
+   DKIM, DMARC et MX, **sans proxy Cloudflare**. Le PTR se règle chez l'hébergeur.
+   Publier le MX seulement quand la réception fonctionne depuis Internet et qu'une
+   boîte a une clé OpenPGP publiée : sinon, les courriels sont refusés ou différés.
+   Ne pas remplacer un MX ou un SPF existant sans vérifier les services déjà utilisés.
+
+```sh
+# 3. Vérifier, puis ouvrir.
+node infra/server/install.mjs --domain VOTRE_DOMAINE --state STATE --smtp-send on
+```
+
+Avant toute modification, `on` exige que deux résolveurs publics différents
+voient chacun les enregistrements attendus : un seul A, aucun AAAA, un seul MX,
+un seul SPF avec l'adresse publique et terminé par `-all` ou `~all`, la bonne clé
+DKIM, un seul DMARC et le bon PTR. Il exige aussi un port 25 sortant ouvert
+**depuis le réseau des conteneurs de courriel** (donc par le tunnel en mode VPS).
+
+Une fois l'envoi ouvert :
+
+- Le pont retire la limite de destinataires, mais n'accepte toujours que du
+  **PGP/MIME valide**. L'ancien éditeur lisible par le serveur et les courriels
+  automatiques (invitations, réinitialisations) restent limités au domaine.
+- Les messages sont signés par DKIM et exigent un TLS vérifié. Ils restent en
+  attente si le serveur du destinataire ne le propose pas, puis échouent à
+  l'expiration. Il n'y a pas de repli en clair.
+- L'adresse, la date, la taille et les autres métadonnées SMTP restent visibles.
+- « Accepté » dans l'interface veut dire accepté par Stalwart, pas livré. Les
+  avis d'échec reviennent dans la boîte, puis sont chiffrés avant stockage.
+
+À chaque nouveau lancement, le pont reste arrêté jusqu'au rétablissement de
+DKIM et de la route TLS. Si cette étape échoue, la route est refermée et le pont
+reste arrêté : les courriels attendent dans les files. Corriger l'erreur et
+relancer, ou utiliser `--smtp-send off`. Fermer l'envoi conserve la clé DKIM
+pour ne pas changer son DNS. Pour fermer aussi la réception, utiliser
+`--smtp-send off --smtp-receive off` ensemble.
+
+Dans tous les modes, l'installateur désactive les rapports automatiques DMARC,
+TLS, DKIM et SPF de Stalwart, ainsi que l'analyse des rapports reçus. Ils
+révéleraient à des tiers des métadonnées sur les courriels reçus.
+
+### Renouveler le certificat SMTP
+
+PgMailCryP n'obtient pas lui-même le certificat. Après son renouvellement :
+
+```sh
+node infra/server/smtp-receive.mjs renew-certificate --state /CHEMIN/ETAT \
+  --smtp-cert /CHEMIN_PRIVE/fullchain.pem --smtp-key /CHEMIN_PRIVE/privkey.pem
+```
+
+Cette commande peut servir de `--deploy-hook` à Certbot. Elle refuse de
+s'exécuter pendant une sauvegarde, remplace la paire en une seule opération,
+redémarre Stalwart et refait les contrôles. Si l'application est indisponible
+avant l'application du certificat, la réception en place n'est pas modifiée ;
+relancer alors la commande. Un certificat obtenu par **validation DNS manuelle ne
+se renouvelle pas tout seul** : configurer une méthode DNS automatique avec un
+jeton limité à la zone, ou prévoir le renouvellement avant l'expiration. Cette
+commande ne change pas le certificat HTTPS du webmail, même s'il est identique.
+
+### Test de réception sur installations jetables
+
+`infra/server/smtp-receive.integration.mjs` utilise les mêmes variables privées
+que le test décrit dans [le serveur natif](native-server.md). Pour chaque mode,
+il lance le vrai installateur, envoie des messages au port 25 avec STARTTLS,
+vérifie leur stockage chiffré et les déchiffre avec une clé jetable gardée en
+mémoire. Il teste aussi la relance, le renouvellement et la fermeture. Le mode
+direct publie sur l'adresse interne de Docker. Il n'a ni pair WireGuard réel ni
+trafic Internet : il **ne remplace pas** un test depuis Internet. Il ne recherche
+pas d'éventuelles traces des messages dans le stockage interne de Stalwart.
+
+Validé le 30 novembre 2026 avec Stalwart 1.2.1 pour les modes VPS et direct.
+
 ## Configuration privée par installation
 
 Conserver ce profil hors du dépôt, dans un dossier privé. Chaque administrateur
@@ -128,7 +326,8 @@ commande, avec permissions `600` :
 Pour origin, utiliser `role: "origin"`, la clé publique du VPS, et omettre
 `publicInterface`. Adapter les adresses à chaque installation. Examiner le
 résultat de `plan --profile /CHEMIN_PRIVE/tunnel.json` avant d'exécuter `up`.
-Les dépendances Linux sont Node, `iproute2`, `nftables` et `wireguard-tools`.
+Le dossier `network/vps` généré par l'installateur automatise cette étape sur le
+VPS. Les dépendances Linux sont Node, `iproute2`, `nftables` et `wireguard-tools`.
 La commande vérifie les sysctls attendus sans les modifier globalement :
 `net.ipv4.conf.all.rp_filter=0`, `net.ipv4.conf.default.rp_filter=0` et, sur le
 VPS seulement, `net.ipv4.ip_forward=1`.
@@ -276,6 +475,13 @@ invalides ou vers du SMTP en clair. Cette politique peut différer la livraison
 vers un serveur incompatible ; les erreurs doivent rester visibles et durables.
 
 ## État de cette tranche
+
+Le 1er décembre 2026, le test sur installations jetables a couvert l'envoi dans
+les deux transports avec Stalwart 1.2.1 : fermé, préparé, refus faute de DNS,
+ouvert, refus d'un message lisible, présence de la signature DKIM sur un message
+OpenPGP livré localement, et retour chiffré d'un avis d'échec. L'état ouvert y
+est simulé, car le DNS public de test est incomplet. **Aucun message n'a encore
+été livré à un vrai serveur de courriel externe.**
 
 Le générateur, la préparation Stalwart et leurs contrôles sont disponibles.
 La préparation a été rejouée sur Stalwart 1.2.1 sans changer la clé ni la

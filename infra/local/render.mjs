@@ -4,10 +4,11 @@ import { resolve, join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { prepareTls } from '../server/tls.mjs';
-import { validateSmtpTunnel } from '../server/smtp-tunnel.mjs';
+import { resolveSmtpTransport } from '../server/smtp-transport.mjs';
+import { ensureOnion } from '../server/tor.mjs';
 import { webAccessPolicy } from '../../apps/server/src/web-access.mjs';
 
-export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel }) {
+export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel, smtpTransport, replaceOrigin = false, smtpSend, registration }) {
   domain = String(domain ?? '').trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(domain) || domain.includes('..')) throw new Error('Provide this installation’s domain with --domain');
   if (!Number.isInteger(port) || port < 1024 || port > 65513) throw new Error('Invalid application port');
@@ -24,23 +25,40 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   runtime ??= installedRuntime ?? 'node';
   if (!['node', 'wrangler'].includes(runtime)) throw new Error('Unsupported server runtime');
   if (installedRuntime && installedRuntime !== runtime) throw new Error('Runtime migration requires a verified data conversion; existing data retained');
-  const mode = tlsMode ?? (https ? 'local' : previous?.tls?.mode ?? ((certFile || keyFile) ? 'provided' : undefined));
+  webAccess ??= previous?.webAccess;
+  // Self-registration stays closed unless an administrator opens it explicitly.
+  registration ??= previous?.registration ?? 'closed';
+  if (!['open', 'closed'].includes(registration)) throw new Error('Choose --registration open or closed');
+  const tor = webAccess?.mode === 'tor-only';
+  if (tor && (runtime !== 'node' || https || tlsMode || certFile || keyFile || renewLocalTls)) throw new Error('Tor web access requires the native runtime and no web TLS options');
+  // Only the installer may request this, after a backup and proof that no user exists.
+  const movingToTor = Boolean(tor && previous && previous.webAccess?.mode !== 'tor-only');
+  if (movingToTor && !replaceOrigin) throw new Error('Changing the origin to Tor requires an installation without users and an encrypted backup');
+  if (!tor && previous?.webAccess?.mode === 'tor-only') throw new Error('Leaving Tor changes the origin and requires a separate installation');
+  const mode = tor ? undefined : tlsMode ?? (https ? 'local' : previous?.tls?.mode ?? ((certFile || keyFile) ? 'provided' : undefined));
   if (mode && runtime !== 'node') throw new Error('Bundled HTTPS requires the native runtime');
-  if (previous && (previous.tls?.mode ?? undefined) !== mode) throw new Error('Changing HTTP/TLS mode requires a separate installation and device-key export');
+  if (previous && !movingToTor && (previous.tls?.mode ?? undefined) !== mode) throw new Error('Changing HTTP/TLS mode requires a separate installation and device-key export');
+  if (tor) {
+    webAccessPolicy(webAccess, false);
+    const onionOrigin = `http://${(await ensureOnion(directory)).address}`;
+    if (origin && origin !== onionOrigin) throw new Error('Tor web access uses only its own onion address');
+    origin = onionOrigin;
+  }
   origin ??= previous?.origin ?? `${mode ? 'https' : 'http'}://localhost:${port}`;
   const url = new URL(origin);
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash || url.origin !== origin || url.protocol !== (mode ? 'https:' : 'http:')) throw new Error('Invalid canonical installation origin');
-  if ((!mode || mode === 'local') && origin !== `${mode ? 'https' : 'http'}://localhost:${port}`) throw new Error('Local test origin must use localhost and the installation port');
+  if (!tor && (!mode || mode === 'local') && origin !== `${mode ? 'https' : 'http'}://localhost:${port}`) throw new Error('Local test origin must use localhost and the installation port');
   if (mode === 'provided' && url.hostname !== domain && !url.hostname.endsWith(`.${domain}`)) throw new Error('HTTPS hostname must belong to this installation domain');
-  if (previous && origin !== previous.origin) throw new Error('Changing the origin requires a separate installation and device-key export');
+  if (previous && !movingToTor && origin !== previous.origin) throw new Error('Changing the origin requires a separate installation and device-key export');
   if (renewLocalTls && mode !== 'local') throw new Error('Renewal requires local HTTPS test mode');
-  if (webAccess === undefined) webAccess = previous?.webAccess;
   if (webAccess && runtime !== 'node') throw new Error('VPN web access requires the native runtime');
   webAccessPolicy(webAccess, Boolean(mode));
-  if (smtpTunnel === undefined) smtpTunnel = previous?.smtpTunnel;
+  smtpSend ??= previous?.smtpSend ?? false;
+  ({ smtpTransport, smtpTunnel } = resolveSmtpTransport({ requested: smtpTransport, smtpTunnel, previous }));
+  if (smtpTransport.mode === 'direct' && (runtime !== 'node' || (!mode && !tor))) throw new Error('Direct SMTP requires the native runtime and HTTPS or Tor web access');
+  if (smtpSend && smtpTransport.mode === 'local') throw new Error('External sending requires direct or vps SMTP');
   if (smtpTunnel !== undefined) {
-    smtpTunnel = validateSmtpTunnel(smtpTunnel);
-    if (smtpTunnel.role !== 'origin' || runtime !== 'node' || !mode) throw new Error('SMTP sidecar requires an origin profile, native runtime and HTTPS');
+    if (smtpTunnel.role !== 'origin' || runtime !== 'node' || (!mode && !tor)) throw new Error('SMTP sidecar requires an origin profile, native runtime and HTTPS or Tor web access');
     const keyInfo = await lstat(join(directory, 'network', 'smtp.key'));
     if (!keyInfo.isFile() || keyInfo.mode & 0o077) throw new Error('Prepare a private SMTP WireGuard key before enabling the sidecar');
   }
@@ -55,7 +73,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   }
   const project = previous?.project ?? `pgmailcryp-${createHash('sha256').update(`${domain}\0${directory}\0${port}`).digest('hex').slice(0, 10)}`;
   const { BRIDGE_SMTP_PASSWORD: _bridgePassword, SMTP_RELAY_PASSWORD: _relayPassword, ...workerSecrets } = secrets;
-  const vars = { ...workerSecrets, PGMAILCRYP_INSTALL_MODE: 'isolated-local-test', PGMAILCRYP_DOMAIN: domain, ORIGINS: origin, PGP_SMTP_RELAY_URL: 'http://127.0.0.1:8788/send', PGP_LOCAL_DELIVERY: 'smtp', LOG_LEVEL: 'warn' };
+  const vars = { ...workerSecrets, PGMAILCRYP_INSTALL_MODE: 'isolated-local-test', PGMAILCRYP_DOMAIN: domain, ORIGINS: origin, PGP_SMTP_RELAY_URL: 'http://127.0.0.1:8788/send', PGP_LOCAL_DELIVERY: 'smtp', PGMAILCRYP_REGISTRATION: registration, LOG_LEVEL: 'warn' };
   await privateFile('.dev.vars', Object.entries(vars).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n') + '\n');
   const base = {
     compatibility_date: '2026-04-28', compatibility_flags: ['nodejs_als', 'nodejs_compat'],
@@ -70,7 +88,9 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   const bridge = {
     STALWART_INGRESS_URL: 'http://127.0.0.1:8787/ingress/stalwart', STALWART_INGRESS_TOKEN: secrets.STALWART_INGRESS_TOKEN,
     BRIDGE_SMTP_HOST: '127.0.0.1', BRIDGE_SMTP_PORT: '2525', BRIDGE_SMTP_USER: 'stalwart', BRIDGE_SMTP_PASSWORD: secrets.BRIDGE_SMTP_PASSWORD,
-    BRIDGE_RECIPIENT_DOMAINS: domain, BRIDGE_ALLOWED_FROM_DOMAINS: domain, BRIDGE_ALLOWED_TO_DOMAINS: domain,
+    BRIDGE_RECIPIENT_DOMAINS: domain, BRIDGE_ALLOWED_FROM_DOMAINS: domain,
+    // Without this limit, the bridge still accepts only OpenPGP messages.
+    ...(smtpSend ? {} : { BRIDGE_ALLOWED_TO_DOMAINS: domain }),
     BRIDGE_HTTP_HOST: '127.0.0.1', BRIDGE_HTTP_PORT: '8788', PGP_SMTP_RELAY_TOKEN: secrets.PGP_SMTP_RELAY_TOKEN,
     BRIDGE_STATE_DIR: '/runtime/bridge-state', BRIDGE_ALLOW_INSECURE_LOOPBACK: '1',
     SMTP_RELAY_HOST: '127.0.0.1', SMTP_RELAY_PORT: '1587', SMTP_RELAY_SECURE: '0', SMTP_RELAY_USER: `pgmailcryp-transport@${domain}`, SMTP_RELAY_PASSWORD: secrets.SMTP_RELAY_PASSWORD,
@@ -91,10 +111,10 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     name: project,
     services: {
       network: { image: versions.node, command: ['node', '--max-old-space-size=16', '-e', 'setInterval(() => {}, 3600000)'], restart: 'unless-stopped', init: true, mem_limit: '64m', cpus: 0.1,
-        ports: [`127.0.0.1:${port}:${tls ? 8443 : 8787}`, `127.0.0.1:${port + 22}:8080`] },
+        ports: [...(tor ? [] : [`127.0.0.1:${port}:${tls ? 8443 : 8787}`]), `127.0.0.1:${port + 22}:8080`, ...(smtpTransport.mode === 'direct' ? [`${smtpTransport.bindIPv4}:25:25`] : [])] },
       app: { build: { context: source, dockerfile: runtime === 'node' ? 'infra/server/Dockerfile' : 'infra/local/Dockerfile' }, image: `${project}:local`, network_mode: 'service:network', depends_on: ['network'], restart: 'unless-stopped', init: true, mem_limit: runtime === 'node' ? '1024m' : '2304m', cpus: 1.5,
-        volumes: [`${directory}:/runtime`],
-        environment: { WRANGLER_SEND_METRICS: 'false', CI: 'true', ...(runtime === 'node' ? { HOST: '0.0.0.0' } : {}) } },
+        volumes: [`${directory}:/runtime`, ...(tor ? ['web-socket:/run/pgmailcryp-web'] : [])],
+        environment: { WRANGLER_SEND_METRICS: 'false', CI: 'true', ...(runtime === 'node' && !tor ? { HOST: '0.0.0.0' } : {}) } },
       bridge: { image: `${project}:local`, command: ['node', 'apps/mail-bridge/src/index.ts'], network_mode: 'service:network', depends_on: ['network', 'app'], restart: 'unless-stopped', init: true, mem_limit: '256m',
         env_file: [`${directory}/bridge.env`], volumes: [`${directory}:/runtime`] },
       stalwart: { image: versions.stalwart, network_mode: 'service:network', depends_on: ['network', 'app'], restart: 'unless-stopped', mem_limit: '768m', cpus: 1,
@@ -115,8 +135,23 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     };
     for (const name of ['app', 'bridge', 'stalwart']) compose.services[name].depends_on = { network: { condition: 'service_started' }, tunnel: { condition: 'service_healthy' }, ...(name === 'app' ? {} : { app: { condition: 'service_started' } }) };
   }
+  if (tor) {
+    const { uid, gid } = await lstat(directory);
+    // Its own network: Tor cannot reach Stalwart, the mail tunnel or any
+    // application port. It can only connect to the read-only Unix socket.
+    compose.services.tor = {
+      build: { context: source, dockerfile: 'infra/server/tor.Dockerfile' }, image: `${project}:tor`,
+      user: `${uid}:${gid}`, networks: ['onion'], depends_on: ['app'], restart: 'unless-stopped', init: true,
+      cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], read_only: true, mem_limit: '256m', cpus: 0.5,
+      environment: { HOME: '/tmp' },
+      volumes: [`${join(directory, 'tor', 'service')}:/var/lib/pgmailcryp-tor/service`, `${join(directory, 'tor', 'data')}:/var/lib/pgmailcryp-tor/data`, 'web-socket:/run/pgmailcryp-web:ro'],
+      tmpfs: ['/tmp:rw,noexec,nosuid,size=8m,mode=1777'],
+    };
+    compose.networks = { onion: {} };
+    compose.volumes['web-socket'] = {};
+  }
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, ...(smtpSend ? { smtpSend: true } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }
