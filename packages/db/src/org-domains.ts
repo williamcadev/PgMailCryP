@@ -151,7 +151,7 @@ export async function senderAddress(
       columns: { name: true, status: true, logo: true },
     });
     if (org?.status === "active") {
-      return { name: org.name || "Doota", email: `${localPart}@${wanted}`, logo: org.logo };
+      return { name: org.name || "PgMailCryP", email: `${localPart}@${wanted}`, logo: org.logo };
     }
   }
   // No (or inactive) specific org — send from whichever domain is live.
@@ -159,7 +159,7 @@ export async function senderAddress(
     where: eq(schema.organization.status, "active"),
     columns: { name: true, domain: true, logo: true },
   });
-  if (any) return { name: any.name || "Doota", email: `${localPart}@${any.domain}`, logo: any.logo };
+  if (any) return { name: any.name || "PgMailCryP", email: `${localPart}@${any.domain}`, logo: any.logo };
   return undefined;
 }
 

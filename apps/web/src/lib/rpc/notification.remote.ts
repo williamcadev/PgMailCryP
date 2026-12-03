@@ -7,7 +7,7 @@ import * as schema from "@doota/db/schema";
 import * as mail from "@doota/db/mail.schema";
 
 /**
- * The notification bell (docs/notifications.md, Phase A). Rows are structural;
+ * The notification bell (docs/doota/notifications.md, Phase A). Rows are structural;
  * display fields (the sender name, the actor name) are resolved here from
  * cleartext columns, never stored. Scoped to the caller only, not org-scoped:
  * the app has no org switcher yet, so a bell count that shifted as you moved

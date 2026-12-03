@@ -50,7 +50,7 @@ export type EmailName = keyof typeof TEMPLATES;
 /** Branding context for the layout. `from` carries the org name/logo/address. */
 function brandOf(from?: MailFrom): Brand {
   return {
-    name: from?.name || "Doota",
+    name: from?.name || "PgMailCryP",
     logo: from?.logo ?? null,
     email: from?.email ?? "",
   };

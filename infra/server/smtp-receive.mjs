@@ -74,7 +74,8 @@ const hookCheck = `
 import { readFile } from 'node:fs/promises';
 const { STALWART_INGRESS_TOKEN: token } = JSON.parse(await readFile('/runtime/secrets.json', 'utf8'));
 const response = await fetch('http://127.0.0.1:8787/ingress/stalwart/recipient', { method: 'POST', signal: AbortSignal.timeout(10000), headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ context: { stage: 'rcpt', protocol: { version: 1 } }, envelope: { to: [{ address: 'foreign@external.invalid' }] } }) });
-console.log(JSON.stringify({ status: response.status, body: await response.json() }));`;
+const content = await fetch('http://127.0.0.1:8787/ingress/stalwart/content', { method: 'POST', signal: AbortSignal.timeout(10000), headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ context: { stage: 'data', protocol: { version: 1 } }, message: { headers: [['Content-Type', ' text/plain']], contents: 'probe', size: 5 } }) });
+console.log(JSON.stringify({ status: response.status, body: await response.json(), content: { status: content.status, body: await content.json().catch(() => null) } }));`;
 
 async function closeListener(client) {
   const ids = ((await client('NetworkListener', 'get')).list ?? []).filter((item) => item.name === 'pgmailcryp-internet').map((item) => item.id);
@@ -129,7 +130,7 @@ export async function renewReceiptCertificate({ state, certFile, keyFile, verify
   } finally { await rm(lock, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
   process.umask(0o077);
   const args = process.argv.slice(2);
   const flag = (name) => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };

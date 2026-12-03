@@ -48,7 +48,7 @@ export const GET: RequestHandler = async ({ params, url, locals, platform }) => 
   return new Response(stream, {
     headers: {
       "Content-Type": "application/mbox",
-      "Content-Disposition": `attachment; filename="doota-export-${id}.mbox"`,
+      "Content-Disposition": `attachment; filename="pgmailcryp-export-${id}.mbox"`,
       "Cache-Control": "no-store",
     },
   });

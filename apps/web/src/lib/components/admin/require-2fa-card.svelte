@@ -3,7 +3,7 @@
 	// Org-wide 2FA mandate (Phase C). Toggling on sets a 7-day grace deadline
 	// server-side; members are prompted during grace, then blocked at the request
 	// guard (hooks.server.ts) until they enrol. API keys are exempt by construction
-	// — they never hit the interactive guard. See docs/2fa.md.
+	// — they never hit the interactive guard. See docs/doota/2fa.md.
 	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card/index.js';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';

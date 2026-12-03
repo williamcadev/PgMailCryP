@@ -67,7 +67,7 @@ Outlook, and they can write back.
   </tr>
 </table>
 
-<p><a href="docs/screenshots.md"><strong>More screenshots →</strong></a><br>
+<p><a href="docs/doota/screenshots.md"><strong>More screenshots →</strong></a><br>
 <sub>Phone, tablet, 13&#8221; laptop and desktop, light and dark.</sub></p>
 
 </div>
@@ -107,7 +107,7 @@ Outlook, and they can write back.
 Diagrams below are generated from the code — the D1 schemas in
 `packages/db/src/*.schema.ts` and each worker's `wrangler.jsonc`. The full set
 (binding matrix + `@doota/mail-core` module map) lives in
-[`docs/architecture-diagrams.md`](docs/architecture-diagrams.md).
+[`docs/doota/architecture-diagrams.md`](docs/doota/architecture-diagrams.md).
 
 ### Component & deployment — services, bindings, pipeline
 
@@ -544,7 +544,7 @@ route 404s.
 
 Mail delivery needs more: an Email Routing catch-all pointing at your deployed
 `mail-in` Worker, and DKIM on the sending domain. Neither is expressible in
-`wrangler.jsonc` — see [`docs/pre-release.md`](docs/pre-release.md) §0.5 for the
+`wrangler.jsonc` — see [`docs/doota/pre-release.md`](docs/doota/pre-release.md) §0.5 for the
 full provisioning list.
 
 ### Environment

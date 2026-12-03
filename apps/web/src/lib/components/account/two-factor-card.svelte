@@ -114,7 +114,7 @@
 	async function enableTotp(e: SubmitEvent) {
 		e.preventDefault();
 		totpLoading = true;
-		const issuer = `Doota: ${email}`;
+		const issuer = `PgMailCryP: ${email}`;
 		const { data: res, error } = await authClient.twoFactor.enable({ password: totpPassword, issuer });
 		totpLoading = false;
 		if (error) {
@@ -152,13 +152,13 @@
 	}
 
 	function downloadBackupCodes(codes: string[]) {
-		const blob = new Blob([`Doota backup codes — ${email}\n\n${codes.join('\n')}\n`], {
+		const blob = new Blob([`PgMailCryP backup codes — ${email}\n\n${codes.join('\n')}\n`], {
 			type: 'text/plain'
 		});
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
-		a.download = 'doota-backup-codes.txt';
+		a.download = 'pgmailcryp-codes-de-secours.txt';
 		a.click();
 		URL.revokeObjectURL(url);
 		codesSaved = true;
@@ -384,7 +384,7 @@
 									class="col-start-1 row-start-1 flex flex-col items-center justify-center gap-1.5 p-4"
 									class:invisible={setupMode !== 'manual'}
 								>
-									<p class="text-muted-foreground text-xs">Doota · {email}</p>
+									<p class="text-muted-foreground text-xs">PgMailCryP · {email}</p>
 									<div class="flex items-center gap-1.5">
 										<span
 											class="bg-muted/30 select-all rounded-md border px-2 py-1 font-mono text-xs tracking-wide"
@@ -404,7 +404,7 @@
 							</div>
 							<p class="text-muted-foreground text-sm">
 								Open your authenticator app (1Password, Authy, Google Authenticator) and scan the QR
-								code — or enter the setup key manually — to add Doota.
+								code — or enter the setup key manually — to add PgMailCryP.
 							</p>
 							<Button
 								class="self-start"

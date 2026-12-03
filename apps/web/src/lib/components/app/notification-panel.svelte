@@ -27,7 +27,7 @@
 	import { relTime } from '$lib/utils/reltime';
 	import { senderLabel } from '$lib/mail/format';
 
-	// In-app notification bell — server-owned durable log (docs/notifications.md).
+	// In-app notification bell — server-owned durable log (docs/doota/notifications.md).
 	// Unread-count model (GitHub/Linear): the badge is the caller's unread count,
 	// cleared by reading a row or "Mark all read", not by opening. The count loads
 	// on mount + refetches on events (cheap, partial-index); the full feed loads
@@ -191,7 +191,7 @@
 						<TriangleAlertIcon class="text-destructive mt-0.5 size-4 shrink-0" />
 						<span class="min-w-0 flex-1">
 							<span class="block truncate text-sm {uread ? 'font-semibold' : 'font-medium'}">Inbound routing detached</span>
-							<span class="text-muted-foreground block truncate text-xs">{notification.orgDomain ? `Mail to ${notification.orgDomain} isn't reaching Doota — click to fix` : 'A domain catch-all is not attached — click to fix'}</span>
+							<span class="text-muted-foreground block truncate text-xs">{notification.orgDomain ? `Mail to ${notification.orgDomain} isn't reaching PgMailCryP — click to fix` : 'A domain catch-all is not attached — click to fix'}</span>
 						</span>
 					{:else}
 						<AlertCircleIcon class="text-destructive mt-0.5 size-4 shrink-0" />

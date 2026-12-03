@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Web Push subscription lifecycle (docs/notifications.md, Phase B). Registers
+// Web Push subscription lifecycle (docs/doota/notifications.md, Phase B). Registers
 // this browser with the push service + persists the subscription so the server
 // can deliver notifications with the app closed. All no-ops when push is
 // unsupported, permission isn't granted, or the VAPID key isn't configured — the

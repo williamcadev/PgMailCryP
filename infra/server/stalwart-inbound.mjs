@@ -63,6 +63,7 @@ export async function configureStalwartInbound({ url, credentialFile, profile, t
   const checked = await verifyPublicSmtpCertificate(cert, key, profile.smtpHostname);
   const probe = await probeHook();
   if (probe?.status !== 200 || probe.body?.action !== 'reject' || probe.body?.response?.status !== 550) throw new Error('Live recipient preflight must reject an authenticated foreign recipient');
+  if (probe.content?.status !== 200 || !['accept', 'reject'].includes(probe.content.body?.action)) throw new Error('Live content policy preflight must answer an authenticated DATA hook');
   const credentials = JSON.parse(await readFile(credentialFile, 'utf8'));
   const client = stalwartClient(url, credentials.username, credentials.password);
   const domains = (await client('Domain', 'get')).list ?? [];
@@ -81,11 +82,16 @@ export async function configureStalwartInbound({ url, credentialFile, profile, t
   const next = `${managedFile}.${randomBytes(8).toString('hex')}`;
   await writeFile(next, JSON.stringify({ version: 1, domain: profile.domain, smtpHostname: profile.smtpHostname, certificateId, fingerprint: checked.fingerprint }) + '\n', { flag: 'wx', mode: 0o600 });
   await rename(next, managedFile);
-  const hookUrl = 'http://127.0.0.1:8787/ingress/stalwart/recipient';
-  const hooks = ((await client('MtaHook', 'get')).list ?? []).filter((item) => item.url === hookUrl);
-  if (hooks.length > 1) throw new Error('Ambiguous managed recipient hooks; inspect before enabling receipt');
-  const hook = { url: hookUrl, enable: { else: 'local_port == 25' }, stages: { rcpt: true }, timeout: 10000, maxResponseSize: 8192, tempFailOnError: true, allowInvalidCerts: false, httpAuth: { '@type': 'Bearer', bearerToken: { '@type': 'Value', secret: ingressToken } } };
-  await client('MtaHook', 'set', hooks.length ? { update: { [hooks[0].id]: hook } } : { create: { managed: hook } });
+  // RCPT: only existing OpenPGP mailboxes. DATA: the plaintext policy, so an
+  // unencrypted message is refused inside the SMTP transaction, never bounced.
+  const existing = (await client('MtaHook', 'get')).list ?? [];
+  for (const [path, stages, timeout] of [['recipient', { rcpt: true }, 10000], ['content', { data: true }, 30000]]) {
+    const hookUrl = `http://127.0.0.1:8787/ingress/stalwart/${path}`;
+    const hooks = existing.filter((item) => item.url === hookUrl);
+    if (hooks.length > 1) throw new Error(`Ambiguous managed ${path} hooks; inspect before enabling receipt`);
+    const hook = { url: hookUrl, enable: { else: 'local_port == 25' }, stages, timeout, maxResponseSize: 8192, tempFailOnError: true, allowInvalidCerts: false, httpAuth: { '@type': 'Bearer', bearerToken: { '@type': 'Value', secret: ingressToken } } };
+    await client('MtaHook', 'set', hooks.length ? { update: { [hooks[0].id]: hook } } : { create: { [`managed-${path}`]: hook } });
+  }
   for (const [object, settings] of [['SystemSettings', { defaultHostname: profile.smtpHostname, defaultCertificateId: certificateId }], ['MtaStageAuth', plan.auth], ['MtaStageMail', plan.mail], ['MtaStageRcpt', plan.rcpt]]) await client(object, 'set', { update: { singleton: settings } });
   // Only now register the public SMTP listener; private listeners stay intact.
   const listeners = ((await client('NetworkListener', 'get')).list ?? []).filter((item) => item.name === plan.listener.name);

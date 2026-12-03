@@ -73,7 +73,7 @@ function withMailbox(text: string, boxLabel: string | null): string {
 }
 
 /**
- * Durable notification writes (docs/notifications.md, Phase A). Rows carry
+ * Durable notification writes (docs/doota/notifications.md, Phase A). Rows carry
  * structural refs only — the display string is resolved at read/send time from
  * cleartext fields, so no subject line is ever stored. Every writer is
  * best-effort at the call site: a notification failure must never fail mail

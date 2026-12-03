@@ -34,7 +34,16 @@ export async function validatePgpCiphertext(armored: string): Promise<void> {
 }
 
 /** Fixed public envelope. Subject, filenames, body and optional reply headers are encrypted. */
-export function buildPgpWire(input: { from: string; to: string[]; cc?: string[]; messageId: string; ciphertext: string }): Uint8Array {
+/** RFC 5322 date. Required: a receiver that adds a missing Date after DKIM
+ * signing breaks the signature (iCloud's Postfix does). */
+export function rfc5322Date(date: Date): string {
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][date.getUTCDay()];
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][date.getUTCMonth()];
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${day}, ${two(date.getUTCDate())} ${month} ${date.getUTCFullYear()} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())} +0000`;
+}
+
+export function buildPgpWire(input: { from: string; to: string[]; cc?: string[]; messageId: string; ciphertext: string; date?: Date }): Uint8Array {
   const from = pgpAddress(input.from);
   const to = input.to.map(pgpAddress);
   const cc = (input.cc ?? []).map(pgpAddress);
@@ -43,7 +52,7 @@ export function buildPgpWire(input: { from: string; to: string[]; cc?: string[];
   return new TextEncoder().encode([
     `From: ${from}`, `To: ${to.length ? to.join(',\r\n ') : 'undisclosed-recipients:;'}`,
     ...(cc.length ? [`Cc: ${cc.join(',\r\n ')}`] : []),
-    'Subject: Message OpenPGP', `Message-ID: ${input.messageId}`,
+    'Subject: Message OpenPGP', `Date: ${rfc5322Date(input.date ?? new Date())}`, `Message-ID: ${input.messageId}`,
     'MIME-Version: 1.0', `Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="${boundary}"`, '',
     `--${boundary}`, 'Content-Type: application/pgp-encrypted', '', 'Version: 1',
     `--${boundary}`, 'Content-Type: application/octet-stream; name="encrypted.asc"',

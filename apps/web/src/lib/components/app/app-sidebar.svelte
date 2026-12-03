@@ -6,7 +6,6 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import MailboxSwitcher from './mailbox-switcher.svelte';
 	import UserChip from './user-chip.svelte';
 	import Logo from '$lib/components/Logo.svelte';
 	import RolePreviewSwitcher from './role-preview-switcher.svelte';
@@ -35,6 +34,12 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { myFolders, createFolder, updateFolder, deleteFolder } from '$lib/rpc/label.remote';
+	import { myMailboxes } from '$lib/rpc/mailbox.remote';
+	import { pgpKeys } from '$lib/client/pgp-session.svelte';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import ContactRoundIcon from '@lucide/svelte/icons/contact-round';
+	import LockIcon from '@lucide/svelte/icons/lock';
+	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 	import { goto } from '$app/navigation';
 	import { unread } from '$lib/client/unread.svelte.js';
 	import { fly } from 'svelte/transition';
@@ -69,6 +74,16 @@
 	const activeFolder = $derived(page.url.searchParams.get('folder') ?? 'inbox');
 	const activeLabel = $derived(page.url.searchParams.get('label'));
 	const activeMailbox = $derived(page.url.searchParams.get('mailbox'));
+	// OpenPGP personal mailboxes have only Inbox, Drafts and Sent, decrypted on
+	// this device; their key is managed from the "Clé de l'appareil" entry.
+	const mailboxesQ = myMailboxes();
+	const personalBox = $derived(
+		(mailboxesQ.current ?? []).find((box) => box.isPersonal && (activeMailbox ? box.id === activeMailbox : page.url.pathname.startsWith('/pgmailcryp')))
+	);
+	const PGP_FOLDERS = ['inbox', 'drafts', 'sent'];
+	const visibleFolders = $derived(personalBox ? FOLDERS.filter((folder) => PGP_FOLDERS.includes(folder.id)) : FOLDERS);
+	const keyOpen = $derived(!!personalBox && !!pgpKeys.get(user.id, personalBox.id));
+	const keyHref = $derived(`/pgmailcryp${personalBox ? `?mailbox=${encodeURIComponent(personalBox.id)}` : ''}`);
 
 	// Org folders (labels) — shared vocabulary, per-mailbox unread counts. The
 	// page writes ?mailbox back on a bare load, so the param is reliably there.
@@ -269,13 +284,8 @@
 	<Sidebar.Header class="gap-2">
 		<div class="flex items-center gap-2 px-2 pt-1">
 			<Logo size={26} />
-			<span class="font-heading text-lg font-semibold tracking-tight group-data-[collapsible=icon]:hidden">Doota</span>
+			<span class="font-heading text-lg font-semibold tracking-tight group-data-[collapsible=icon]:hidden">PgMailCryP</span>
 		</div>
-		<Sidebar.Menu class="group-data-[collapsible=icon]:hidden">
-			<Sidebar.MenuItem>
-				<MailboxSwitcher />
-			</Sidebar.MenuItem>
-		</Sidebar.Menu>
 		<Button
 			variant="brand"
 			title="Compose"
@@ -295,7 +305,7 @@
 			<Sidebar.GroupLabel>Mail</Sidebar.GroupLabel>
 			<Sidebar.GroupContent>
 				<Sidebar.Menu>
-					{#each FOLDERS as folder (folder.id)}
+					{#each visibleFolders as folder (folder.id)}
 						{@const Icon = folder.icon}
 						<Sidebar.MenuItem>
 							<Sidebar.MenuButton isActive={activeFolder === folder.id && !activeLabel} tooltipContent={folder.name}>
@@ -327,7 +337,38 @@
 			</Sidebar.GroupContent>
 		</Sidebar.Group>
 
-		{#if activeMailbox}
+		{#if personalBox}
+			<Sidebar.Group>
+				<Sidebar.GroupLabel>Chiffrement</Sidebar.GroupLabel>
+				<Sidebar.GroupContent>
+					<Sidebar.Menu>
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton isActive={page.url.pathname.startsWith('/app/contacts')} tooltipContent="Contacts">
+								{#snippet child({ props })}
+									<a href={`/app/contacts?mailbox=${encodeURIComponent(personalBox.id)}`} {...mergeProps(props, { onclick: closeMobile })}>
+										<ContactRoundIcon class="size-4" />
+										<span>Contacts</span>
+									</a>
+								{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton isActive={page.url.pathname.startsWith('/pgmailcryp')} tooltipContent="Clé de l’appareil">
+								{#snippet child({ props })}
+									<a href={keyHref} {...mergeProps(props, { onclick: closeMobile })}>
+										<KeyRoundIcon class="size-4" />
+										<span>Clé de l’appareil</span>
+										{#if keyOpen}<LockOpenIcon class="text-brand ml-auto size-3.5" aria-label="Déverrouillée" />{:else}<LockIcon class="text-muted-foreground ml-auto size-3.5" aria-label="Verrouillée" />{/if}
+									</a>
+								{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
+					</Sidebar.Menu>
+				</Sidebar.GroupContent>
+			</Sidebar.Group>
+		{/if}
+
+		{#if activeMailbox && !personalBox}
 			<Sidebar.Group>
 				<Sidebar.GroupLabel>Folders</Sidebar.GroupLabel>
 				<Sidebar.GroupContent>
@@ -517,7 +558,7 @@
 						onclick={() =>
 							pwa.canInstall
 								? void installApp()
-								: toast.info('Install Doota', {
+								: toast.info('Install PgMailCryP', {
 										description:
 											pwa.hint === 'dock'
 												? 'In Safari, open the Share menu → “Add to Dock”.'

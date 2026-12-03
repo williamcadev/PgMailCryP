@@ -1,7 +1,7 @@
 /// <reference types="@sveltejs/kit" />
 /// <reference lib="webworker" />
 // SPDX-License-Identifier: Apache-2.0
-// Service worker: Web Push (docs/notifications.md, Phase B) + app-shell precache.
+// Service worker: Web Push (docs/doota/notifications.md, Phase B) + app-shell precache.
 // Push delivers OS notifications with the app CLOSED (the tab-open Notification
 // API can't); iOS Safari delivers push ONLY to an installed PWA. The precache
 // makes repeat loads instant and satisfies the PWA-installability fetch signal.
@@ -127,7 +127,7 @@ async function onPush(event: PushEvent): Promise<void> {
 	const windows = await sw.clients.matchAll({ type: 'window', includeUncontrolled: true });
 	if (windows.some((client) => (client as WindowClient).focused)) return;
 
-	await sw.registration.showNotification(data.title ?? 'Doota', {
+	await sw.registration.showNotification(data.title ?? 'PgMailCryP', {
 		body: data.body,
 		tag: data.tag, // per-thread tag collapses a reply burst into one notification
 		data: { url: data.url ?? '/app' },

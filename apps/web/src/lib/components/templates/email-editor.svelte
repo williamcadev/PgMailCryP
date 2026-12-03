@@ -1,6 +1,6 @@
 <script lang="ts">
 	// SPDX-License-Identifier: Apache-2.0
-	// Resend-style WYSIWYG email editor (docs/service-accounts.md § Builder).
+	// Resend-style WYSIWYG email editor (docs/doota/service-accounts.md § Builder).
 	// Tiptap (vanilla core, mounted in Svelte) inline canvas + insert rail +
 	// contextual config panel. Doc serializes to MJML → MRML → HTML on save; the
 	// send path stays un-jinja only.

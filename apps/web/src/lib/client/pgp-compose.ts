@@ -10,7 +10,7 @@ export type PgpCompose = {
   subject: string; text: string; attachments: PgpAttachment[];
   inReplyTo?: string; references?: string;
 };
-export type PgpContact = { address: string; fingerprint: string; publicKeyArmored: string };
+export type PgpContact = { address: string; fingerprint: string; publicKeyArmored: string; addedAt?: number };
 
 export function bytesBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -76,7 +76,7 @@ export async function verifyContact(address: string, armored: string, expectedFi
   await keys[0].getEncryptionKey();
   const fingerprint = keys[0].getFingerprint().toUpperCase();
   if (fingerprint !== expectedFingerprint.replace(/\s/g, '').toUpperCase()) throw new Error('L’empreinte ne correspond pas.');
-  return { address: pgpAddress(address), fingerprint, publicKeyArmored: keys[0].armor() };
+  return { address: pgpAddress(address), fingerprint, publicKeyArmored: keys[0].armor(), addedAt: Date.now() };
 }
 
 export async function encryptPgpMail(input: PgpCompose, senderKey: openpgp.PrivateKey, contacts: PgpContact[], messageId = `<${crypto.randomUUID()}@${pgpAddress(input.from).split('@')[1]}>`) {

@@ -77,7 +77,7 @@
 				<p class="text-sm font-medium">Push notifications</p>
 				<p class="text-muted-foreground text-xs">
 					{#if !supported}
-						Not supported on this browser. On iPhone, install Doota to your Home Screen first.
+						Not supported on this browser. On iPhone, install PgMailCryP to your Home Screen first.
 					{:else if denied}
 						Blocked — turn them back on in your browser or system settings, then reload.
 					{:else}

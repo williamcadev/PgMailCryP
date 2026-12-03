@@ -277,7 +277,7 @@ export async function handleWebhookDelivery(
       signal: controller.signal,
       headers: {
         "content-type": "application/json",
-        "user-agent": "Doota-Webhooks/1",
+        "user-agent": "PgMailCryP-Webhooks/1",
         "Doota-Event": delivery.eventType,
         "Doota-Delivery": delivery.eventId,
         "Doota-Timestamp": String(timestamp),

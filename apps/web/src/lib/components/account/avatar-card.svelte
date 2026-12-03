@@ -24,7 +24,7 @@
 <Card.Card>
 	<Card.CardHeader>
 		<Card.CardTitle>Profile photo</Card.CardTitle>
-		<Card.CardDescription>Shown across Doota. A square image works best.</Card.CardDescription>
+		<Card.CardDescription>Shown across PgMailCryP. A square image works best.</Card.CardDescription>
 	</Card.CardHeader>
 	<Card.CardContent class="flex items-center gap-4">
 		<Avatar.Root class="size-16">

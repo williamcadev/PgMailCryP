@@ -119,7 +119,11 @@ node infra/server/install.mjs --domain VOTRE_DOMAINE --state STATE --registratio
 ```
 
 La page `/inscription` apparaît alors, avec un lien depuis la connexion.
-`--registration closed` la retire ; c'est la valeur par défaut. En mode Tor, il
+`--registration closed` la retire ; c'est la valeur par défaut. Chaque compte
+demande un **code d'invitation** à usage unique, valable 7 jours, que
+l'administrateur crée dans *Administration → Installation → Invitations*. Le
+code n'est affiché qu'une fois ; le serveur n'en garde qu'une empreinte SHA-256,
+et un code non utilisé peut être retiré. En mode Tor, il
 faut aussi remettre à chaque personne sa propre clé d'accès
 (`tor-access.mjs add`). Tous les visiteurs
 Tor partagent la même adresse : la limite est donc globale, 10 comptes par heure.
@@ -229,6 +233,33 @@ irrécupérable.
 Ce chiffrement protège un serveur éteint ou un disque volé. Il ne protège pas un
 serveur en marche dont un attaquant prend le contrôle : la protection des
 messages repose alors sur les clés OpenPGP gardées sur les appareils.
+
+### Entretien quotidien
+
+`infra/server/routine.sh` renouvelle le certificat SMTP et fait une sauvegarde
+chiffrée chaque nuit. Il ne fait rien tant que le coffre est fermé. Pour
+l'installer, donner un lien stable vers le dossier source, qu'on déplace à
+chaque mise à jour :
+
+```sh
+ln -sfn ~/pgmailcryp-source-VERSION ~/pgmailcryp-current
+cd ~/pgmailcryp-current && sudo infra/server/routine.sh install ~/pgmailcryp-current
+infra/server/routine.sh status
+```
+
+- **Sauvegarde :** `MOUNT/backups/auto-*.pgm`, chiffrée avec la clé de
+  récupération ; les 7 plus récentes sont gardées (`PGMAILCRYP_BACKUP_KEEP`).
+  Les services s'arrêtent environ une minute pendant la copie.
+- **Copie hors du serveur (facultatif) :** `MOUNT/keys/offsite-target`
+  (`utilisateur@hôte:dossier`), une clé `offsite_ed25519` réservée à cet usage et
+  `offsite_known_hosts`. L'archive part déjà chiffrée ; la clé de récupération ne
+  quitte jamais le coffre.
+- **Certificat :** sans jeton, la routine signale seulement l'expiration à moins
+  de 30 jours. Avec `MOUNT/keys/cloudflare-acme.token` (chmod 600), un jeton
+  Cloudflare limité à *Zone → DNS → Modifier* sur la seule zone du courriel,
+  `certbot renew` publie lui-même l'enregistrement `_acme-challenge`, le retire
+  après validation, puis installe la nouvelle paire dans Stalwart
+  (`smtp-receive.mjs renew-certificate`).
 
 ## Tunnel SMTP persistant
 

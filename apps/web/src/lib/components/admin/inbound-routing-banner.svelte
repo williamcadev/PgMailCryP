@@ -50,7 +50,7 @@
 			<TriangleAlertIcon class="text-destructive size-4" /> Inbound routing isn't attached
 		</p>
 		<p class="text-muted-foreground text-xs">
-			Incoming mail for <span class="font-mono">{domain}</span> is not reaching Doota — the Email
+			Incoming mail for <span class="font-mono">{domain}</span> is not reaching PgMailCryP — the Email
 			Routing catch-all isn't pointed at the mail worker. Reattach to fix it now.
 		</p>
 		<Button variant="outline" size="sm" disabled={fixing} onclick={reattach}>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Generate a VAPID keypair for Web Push (docs/notifications.md, Phase B).
+// Generate a VAPID keypair for Web Push (docs/doota/notifications.md, Phase B).
 //   node scripts/gen-vapid-keys.mjs
 // Then set on the web + mail-inbound + mail-jobs workers:
 //   VAPID_PUBLIC_KEY  → plaintext var (safe to expose; the client subscribes with it)

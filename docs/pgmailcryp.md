@@ -63,6 +63,28 @@ Les certificats privés, multiples, expirés, révoqués ou inutilisables sont r
 à la publication. Un certificat expirant après activation provoque un échec
 réessayable, sans repli en clair.
 
+Les contacts (adresse, clé publique, empreinte comparée) sont dans la page
+**Contacts**. Le carnet est gardé sur l’appareil et, chiffré pour la clé de la
+boîte et signé par elle, sur le serveur : il revient après l’effacement de Tor
+Browser dès que la clé est ouverte, et une copie serveur non signée par cette
+clé est ignorée. Les adresses du serveur à qui la boîte a déjà écrit sont
+proposées, mais ne deviennent des contacts qu’après comparaison de l’empreinte
+par un autre canal.
+
+## Courriels en clair refusés à l’arrivée
+
+Par défaut, le port 25 public n’accepte que les courriels chiffrés PGP/MIME
+(RFC 3156). Un second hook Stalwart, à l’étape DATA, lit l’en-tête
+`Content-Type` et la structure du message, puis répond `550 5.7.1` à tout autre
+message : l’expéditeur reçoit l’erreur de son propre serveur, rien n’est stocké
+ni renvoyé (pas de rétrodiffusion). L’armure OpenPGP en ligne dans du
+`text/plain` est refusée, car le lecteur ne déchiffre que PGP/MIME. Le hook ne
+journalise pas le message ; une panne de l’application donne `451` et le
+serveur distant réessaie. L’administrateur peut accepter les courriels en clair
+dans **Installation → Courriels reçus d’Internet** ; ils sont alors chiffrés
+pour le destinataire dès leur arrivée, mais le serveur les a vus en clair. Les
+métadonnées SMTP restent visibles dans les deux cas.
+
 ## Stockage et métadonnées
 
 | Emplacement | Données visibles |

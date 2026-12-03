@@ -39,6 +39,7 @@ export const AccountPassword = z
 	.min(12, 'Le mot de passe fait au moins 12 caractères.')
 	.max(128, 'Le mot de passe fait au plus 128 caractères.');
 export const bundledAccountSchema = z.object({ name: Pseudo, password: AccountPassword });
+export const bundledRegistrationSchema = bundledAccountSchema.extend({ invitation: z.string().trim().min(1, 'Code d’invitation requis.').max(64, 'Code d’invitation invalide.') });
 export const bundledSetupSchema = bundledAccountSchema.extend({ setupToken: z.string().min(1, 'Jeton de configuration requis.') });
 
 export const recoveryEmailSchema = z.object({

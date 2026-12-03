@@ -2,7 +2,7 @@
 import { form, getRequestEvent } from '$app/server';
 import { getDiceBearURL } from '$lib/utils/dice-bear.js';
 import { tryCatch } from '$lib/utils/try-catch.js';
-import { bundledAccountSchema, bundledSetupSchema, setupSchema } from '$lib/shared/model/auth.zod.schema.js';
+import { bundledRegistrationSchema, bundledSetupSchema, setupSchema } from '$lib/shared/model/auth.zod.schema.js';
 import { createGenesisSuperadmin, createBundledGenesis, createBundledMember } from '$lib/server/auth/escape-hatches.js';
 import { isHttpError } from '@sveltejs/kit';
 import { bundledInstallation } from '$lib/server/installation';
@@ -96,4 +96,4 @@ async function bundledResult(create: () => Promise<{ accountId: string; address:
 export const bundledSetupRemote = form(bundledSetupSchema, (value) => bundledResult(() => createBundledGenesis(value)));
 
 /** Self-registration, only while the installer opened it. */
-export const registerRemote = form(bundledAccountSchema, (value) => bundledResult(() => createBundledMember(value)));
+export const registerRemote = form(bundledRegistrationSchema, (value) => bundledResult(() => createBundledMember(value)));

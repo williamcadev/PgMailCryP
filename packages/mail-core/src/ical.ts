@@ -241,7 +241,7 @@ function icalUtcStamp(ms: number): ICAL.Time {
 export function buildReply(input: BuildReplyInput): string {
   const vc = new ICAL.Component(["vcalendar", [], []]);
   vc.addPropertyWithValue("version", "2.0");
-  vc.addPropertyWithValue("prodid", input.prodId ?? "-//Doota//Calendar//EN");
+  vc.addPropertyWithValue("prodid", input.prodId ?? "-//PgMailCryP//Calendar//EN");
   vc.addPropertyWithValue("method", "REPLY");
 
   const ve = new ICAL.Component("vevent");
@@ -288,7 +288,7 @@ export function buildInvite(input: BuildInviteInput): string {
   if (!input.attendees.length) throw new Error("buildInvite: at least one attendee required");
   const vc = new ICAL.Component(["vcalendar", [], []]);
   vc.addPropertyWithValue("version", "2.0");
-  vc.addPropertyWithValue("prodid", input.prodId ?? "-//Doota//Calendar//EN");
+  vc.addPropertyWithValue("prodid", input.prodId ?? "-//PgMailCryP//Calendar//EN");
   vc.addPropertyWithValue("method", "REQUEST");
 
   const ve = new ICAL.Component("vevent");

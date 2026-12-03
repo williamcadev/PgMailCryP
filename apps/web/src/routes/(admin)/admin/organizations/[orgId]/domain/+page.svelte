@@ -200,7 +200,7 @@
 				<div class="border-destructive/30 bg-destructive/5 space-y-2 rounded-lg border p-3">
 					<p class="text-sm font-medium">Inbound routing isn't attached</p>
 					<p class="text-muted-foreground text-xs">
-						Incoming mail for <span class="font-mono">{org.domain}</span> is not reaching Doota — the
+						Incoming mail for <span class="font-mono">{org.domain}</span> is not reaching PgMailCryP — the
 						Email Routing catch-all isn't pointed at the mail worker. This usually means the domain
 						was onboarded before the worker was deployed. Reattach to fix it now.
 					</p>

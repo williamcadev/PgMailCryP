@@ -25,7 +25,10 @@ const quote = (value) => `'${String(value).replaceAll("'", "''")}'`;
 const now = Date.now(), org = 'pgmailcryp-local-test';
 const accounts = await Promise.all(['alice', 'bob'].map(async (name) => {
   const password = randomBytes(24).toString('base64url');
-  return { name, email: `${name}@${installation.domain}`, password, hash: await hashPassword(password), mailboxId: `pgmailcryp-test-${name}` };
+  // Same identity shape as real accounts: a random ID is the login and the address.
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789';
+  const local = Array.from(randomBytes(10), (byte) => alphabet[byte & 31]).join('');
+  return { name, email: `${local}@${installation.domain}`, local, password, hash: await hashPassword(password), mailboxId: `pgmailcryp-test-${name}` };
 }));
 const statements = [`INSERT INTO organization (id,name,slug,domain,status,created_at) VALUES (${quote(org)},'PgMailCryP local test',${quote(org)},${quote(installation.domain)},'active',${now})`];
 for (const account of accounts) {
@@ -34,7 +37,7 @@ for (const account of accounts) {
     `INSERT INTO user (id,name,email,email_verified,role,onboarded_at,created_at,updated_at) VALUES (${quote(id)},${quote(account.name)},${quote(account.email)},1,'member',${now},${now},${now})`,
     `INSERT INTO account (id,account_id,provider_id,user_id,password,created_at,updated_at) VALUES (${quote(id)},${quote(id)},'credential',${quote(id)},${quote(account.hash)},${now},${now})`,
     `INSERT INTO member (id,organization_id,user_id,role,created_at) VALUES (${quote(id)},${quote(org)},${quote(id)},'member',${now})`,
-    `INSERT INTO mailbox (id,org_id,local_part,address,is_personal,search_indexed) VALUES (${quote(id)},${quote(org)},${quote(account.name)},${quote(account.email)},1,0)`,
+    `INSERT INTO mailbox (id,org_id,local_part,address,is_personal,search_indexed) VALUES (${quote(id)},${quote(org)},${quote(account.local)},${quote(account.email)},1,0)`,
     `INSERT INTO mailbox_access (id,user_id,mailbox_id,can_send,can_manage) VALUES (${quote(id)},${quote(id)},${quote(id)},1,1)`,
   );
 }

@@ -89,7 +89,7 @@ export function internetOutboundPlan(input) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2), flag = (name) => args[args.indexOf(name) + 1];
   try {
     if (args[0] !== 'plan' || !args.includes('--profile') || !args.includes('--dkim-key')) throw new Error('Usage: internet-profile.mjs plan --profile PRIVATE_JSON --dkim-key PRIVATE_KEY');

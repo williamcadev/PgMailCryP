@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Service-account send log (docs/service-accounts.md § Send log). Two tiers:
+ * Service-account send log (docs/doota/service-accounts.md § Send log). Two tiers:
  *   1. durable metadata — who/when/which key/which template/status/recipients;
  *   2. an encrypted, short-TTL `data` payload — the template merge variables,
  *      often PII — purged by the cron sweep after `dataExpiresAt`.

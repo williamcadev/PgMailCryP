@@ -22,7 +22,7 @@
 			<AtSignIcon class="size-4" /> Recovery email
 		</Card.CardTitle>
 		<Card.CardDescription>
-			External address used to reset your password. Your Doota inbox can't receive reset links —
+			External address used to reset your password. Your PgMailCryP mailbox can't receive reset links —
 			this is the only self-service recovery path.
 		</Card.CardDescription>
 		{#if recoveryEmail}

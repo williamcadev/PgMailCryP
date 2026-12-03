@@ -22,7 +22,7 @@
 	<header class="flex h-14 items-center justify-between border-b px-4 md:px-6">
 		<div class="flex items-center gap-2">
 			<Logo size={26} />
-			<span class="font-heading text-lg font-semibold tracking-tight">Doota</span>
+			<span class="font-heading text-lg font-semibold tracking-tight">PgMailCryP</span>
 		</div>
 		<div class="flex items-center gap-3">
 			<span class="text-muted-foreground hidden font-mono text-xs sm:inline">{data.user.email}</span>

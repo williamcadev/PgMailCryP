@@ -105,9 +105,9 @@ export async function orgTwoFactorGate(
 }
 
 const HOME_BY_ROLE: Record<string, string> = { superadmin: "/admin" };
-/** Bundled PgMailCryP members land on their OpenPGP mailbox, not Doota's inbox. */
+/** Members land in /app, which shows an OpenPGP mailbox like any other. */
 export function onboardingHome(role?: string | null, bundled = false): string {
-  return HOME_BY_ROLE[role ?? ""] ?? (bundled ? "/pgmailcryp" : "/app");
+  return HOME_BY_ROLE[role ?? ""] ?? "/app";
 }
 
 const DONE: OnboardingStatus = { steps: [], complete: true, nextStep: null };
@@ -175,7 +175,7 @@ export async function getOnboardingStatus(
       id: "onboard-domain",
       title: "Onboard a mail domain",
       description:
-        "Connect a Cloudflare domain so Doota can send and receive mail.",
+        "Connect a Cloudflare domain so PgMailCryP can send and receive mail.",
       done: domains > 0,
     });
   }
@@ -189,7 +189,7 @@ export async function getOnboardingStatus(
       id: "verify-recovery",
       title: "Verify a recovery email",
       description:
-        "An external address to reset your password — your Doota inbox can't receive reset links.",
+        "An external address to reset your password — your PgMailCryP mailbox can't receive reset links.",
       done: !!fresh?.recoveryEmail && !!fresh?.recoveryEmailVerified,
     });
   }

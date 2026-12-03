@@ -20,7 +20,7 @@
 	import { Spinner } from '$lib/components/ui/spinner/index.js';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
-	import PgpComposeNotice from '$lib/components/mail/pgp-compose-notice.svelte';
+	import PgpComposeForm from '$lib/components/mail/pgp-compose-form.svelte';
 	import FromSelector from '$lib/components/mail/from-selector.svelte';
 	import RecipientInput from '$lib/components/mail/recipient-input.svelte';
 	import TiptapEditor from '$lib/components/mail/tiptap-editor.svelte';
@@ -187,7 +187,8 @@
 
 	{#if session.requiresPgp}
 		<div class="p-3"><FromSelector identities={session.identities} bind:mailboxId={session.mailboxId} bind:aliasId={session.aliasId} /></div>
-		<PgpComposeNotice mailboxId={session.mailboxId} />
+		{@const pgpIdentity = session.identities.find((identity) => identity.mailboxId === session.mailboxId && identity.isPersonal)}
+		{#if pgpIdentity}{#key pgpIdentity.mailboxId}<PgpComposeForm mailboxId={pgpIdentity.mailboxId} address={pgpIdentity.address} displayName={pgpIdentity.displayName} prefill={entry.prefill?.pgp} onSent={() => session.close()} />{/key}{:else}<p class="text-muted-foreground p-3 text-sm">Chargement de la boîte…</p>{/if}
 	{:else}
 	<!-- The form: plain document flow. The page scrolls; the keyboard covers the
 	     bottom like on any web form, and iOS reveals the caret natively. -->

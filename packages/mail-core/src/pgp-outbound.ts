@@ -39,14 +39,15 @@ export async function enqueuePgpSend(db: Db, env: PgpOutboundEnv, input: {
   const from = pgpAddress(input.from);
   const recipients = pgpRecipients([...input.to, ...input.cc, ...input.bcc]);
   await validatePgpCiphertext(input.ciphertext);
-  const raw = buildPgpWire({ from, to: input.to, cc: input.cc, ciphertext: input.ciphertext, messageId: `<${input.id}@${from.split('@')[1]}>` });
+  const wire = (date: Date) => buildPgpWire({ from, to: input.to, cc: input.cc, ciphertext: input.ciphertext, messageId: `<${input.id}@${from.split('@')[1]}>`, date });
   // Include BCC envelope in idempotency binding without putting it into MIME.
-  const requestHash = await pgpHash(new TextEncoder().encode(JSON.stringify({ from, recipients, raw: base64(raw) })));
+  // The binding uses a fixed date: a same-ID retry must match the first request.
+  const requestHash = await pgpHash(new TextEncoder().encode(JSON.stringify({ from, recipients, raw: base64(wire(new Date(0))) })));
   let row = await db.query.pgpOutboxMessage.findFirst({ where: eq(schema.pgpOutboxMessage.id, input.id) });
   if (row && (row.mailboxId !== input.mailboxId || row.userId !== input.userId || row.requestHash !== requestHash)) throw new Error('SUBMISSION_CONFLICT');
   if (!row) {
     const r2Key = `pgp-outbox/${input.mailboxId}/${input.id}/${requestHash}`;
-    await env.MAIL_RAW.put(r2Key, raw, { httpMetadata: { contentType: 'application/octet-stream' } });
+    await env.MAIL_RAW.put(r2Key, wire(new Date()), { httpMetadata: { contentType: 'application/octet-stream' } });
     // Unique IDs and immutable blob paths also fence concurrent, differing requests.
     await db.insert(schema.pgpOutboxMessage).values({ id: input.id, mailboxId: input.mailboxId, userId: input.userId, fromAddress: from, r2Key, requestHash, envelopeRecipients: JSON.stringify(recipients) }).onConflictDoNothing();
     row = await db.query.pgpOutboxMessage.findFirst({ where: eq(schema.pgpOutboxMessage.id, input.id) });

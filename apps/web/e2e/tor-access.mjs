@@ -56,7 +56,8 @@ async function field(label, value) {
 const button = (name) => page.evaluateHandle((expected) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === expected), name).then((handle) => handle.asElement());
 const click = async (name) => { const element = await button(name); assert.ok(element, `missing button ${name}`); await element.click(); };
 const disabled = async (name) => (await button(name)).evaluate((element) => element.disabled);
-async function createAccount(name, password, submit) {
+async function createAccount(name, password, submit, invitation) {
+  if (invitation) await field('Code d’invitation', invitation);
   await field('Pseudo affiché', name);
   await field('Mot de passe', password);
   await click(submit);
@@ -64,6 +65,11 @@ async function createAccount(name, password, submit) {
   const id = await page.$eval('[data-account-id]', (element) => element.textContent.trim());
   assert.match(id, /^[a-km-np-z2-9]{10}$/, 'the server drew a random identifier');
   assert.ok((await body()).includes(`${id}@example.test`));
+  // The identifier must stay on screen until the person confirms it is noted.
+  const shown = new URL(page.url()).pathname;
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  assert.equal(new URL(page.url()).pathname, shown, 'no redirect while the identifier is shown');
+  assert.equal(await page.$eval('[data-account-id]', (element) => element.textContent.trim()), id);
   return id;
 }
 /** Through the real login form: identifier without the domain, then TOTP if asked. */
@@ -159,16 +165,20 @@ try {
   await click('Déverrouiller');
   await waitText('Clé ouverte uniquement dans cet onglet');
 
-  // Another person registers with only a pseudo and a password.
+  // Another person registers with a single-use invitation, a pseudo and a password.
+  await visit('/admin/installation'); await settle();
+  await click('Créer des codes'); await waitText('ne seront plus jamais affichés');
+  const invitation = (await body()).match(/[0-9A-HJKMNP-TV-Z]{5}(?:-[0-9A-HJKMNP-TV-Z]{5}){3}/)?.[0];
+  assert.ok(invitation, 'the administrator sees a fresh invitation code once');
   await api('sign-out', {});
   await visit('/login'); await settle();
   assert.ok((await body()).includes('Créer un compte'), 'registration is offered on the login page');
   await visit('/inscription'); await settle();
   const memberPassword = randomBytes(18).toString('base64url');
-  const memberId = await createAccount('Invité 🌿', memberPassword, 'Créer mon compte et ma boîte');
+  const memberId = await createAccount('Invité 🌿', memberPassword, 'Créer mon compte et ma boîte', invitation);
   assert.notEqual(memberId, ownerId);
   await formLogin(memberId, memberPassword);
-  assert.equal(path(), '/pgmailcryp', 'members land on their OpenPGP mailbox without any email step');
+  assert.equal(path(), '/app', 'members land on their mailbox without any email step');
   const session = await api('get-session');
   assert.equal(session.user.email, `${memberId}@example.test`); assert.equal(session.user.name, 'Invité 🌿'); assert.equal(session.user.role, 'member');
   await visit('/admin/installation');

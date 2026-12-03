@@ -4,7 +4,9 @@ import { and, eq } from 'drizzle-orm';
 import * as schema from '@doota/db/schema';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import { memberSendPolicy, type MemberSend } from '@doota/mail-core/send-scope';
-import { writeMemberSend } from '$lib/server/auth/organization-settings';
+import { writeInboundPlaintext, writeMemberSend } from '$lib/server/auth/organization-settings';
+import { inboundPlaintextPolicy, type InboundPlaintext } from '@doota/mail-core/inbound-policy';
+import { issueInvites, listInvites, MAX_ACTIVE_INVITES, revokeInvite } from '$lib/server/auth/invitations';
 
 type InstallationEnv = { PGMAILCRYP_INSTALL_MODE?: string; PGMAILCRYP_DOMAIN?: string; PGMAILCRYP_WEB_ACCESS?: string; PGMAILCRYP_REGISTRATION?: string; PGP_SMTP_RELAY_URL?: string; PGP_SMTP_RELAY_TOKEN?: string };
 export function bundledInstallation(env: InstallationEnv | undefined) {
@@ -57,11 +59,32 @@ export async function setMemberSend(db: DrizzleD1Database<typeof schema>, userId
   return { memberSend };
 }
 
+/** Plaintext Internet mail is refused at SMTP time unless the administrator accepts it. */
+export async function setInboundPlaintext(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined, inboundPlaintext: InboundPlaintext) {
+  const { organization } = await requireInstallationAdmin(db, userId, env);
+  if (!organization || inboundPlaintextPolicy(organization.metadata) === undefined) error(409, 'Termine la configuration initiale avant de choisir ce réglage.');
+  await writeInboundPlaintext(db, organization, inboundPlaintext);
+  return { inboundPlaintext };
+}
+
 export async function installationStatus(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined) {
   const { config, organization, actorId } = await requireInstallationAdmin(db, userId, env);
   const boxes = organization ? await db.select({ id: schema.mailbox.id, address: schema.mailbox.address, fingerprint: schema.mailboxPgpKey.fingerprint })
     .from(schema.mailbox).innerJoin(schema.mailboxAccess, eq(schema.mailboxAccess.mailboxId, schema.mailbox.id))
     .leftJoin(schema.mailboxPgpKey, eq(schema.mailboxPgpKey.mailboxId, schema.mailbox.id))
     .where(and(eq(schema.mailbox.orgId, organization.id), eq(schema.mailboxAccess.userId, actorId), eq(schema.mailbox.isPersonal, true), eq(schema.mailbox.isService, false), eq(schema.mailbox.isActive, true), eq(schema.mailboxAccess.canSend, true), eq(schema.mailboxAccess.assignedOnly, false))) : [];
-  return { ...config, transport: await transportHealth(env), mailboxes: boxes, domainConfigured: !!organization && organization.status === 'active', memberSend: memberSendPolicy(organization?.metadata) ?? 'internal', registration: registrationOpen(env) };
+  return { ...config, transport: await transportHealth(env), mailboxes: boxes, domainConfigured: !!organization && organization.status === 'active', memberSend: memberSendPolicy(organization?.metadata) ?? 'internal', inboundPlaintext: inboundPlaintextPolicy(organization?.metadata) ?? 'reject', registration: registrationOpen(env), invitations: await listInvites(db) };
+}
+
+/** Single-use registration codes, shown to the administrator only once. */
+export async function createInvitations(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined, count: number) {
+  const { actorId } = await requireInstallationAdmin(db, userId, env);
+  try { return { codes: await issueInvites(db, actorId, count) }; }
+  catch (cause) { if (cause instanceof RangeError) error(409, `Au plus ${MAX_ACTIVE_INVITES} invitations actives. Retire celles qui ne servent plus.`); throw cause; }
+}
+
+export async function revokeInvitation(db: DrizzleD1Database<typeof schema>, userId: string | undefined, env: InstallationEnv | undefined, id: string) {
+  await requireInstallationAdmin(db, userId, env);
+  if (!await revokeInvite(db, id)) error(404, 'Invitation introuvable ou déjà utilisée.');
+  return { revoked: true };
 }

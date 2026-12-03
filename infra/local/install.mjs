@@ -223,5 +223,5 @@ ${sending.status === 'off' ? 'Envoi externe désactivé. Pour le préparer : --s
   console.log('Transport SMTP préparé, réception FERMÉE. Pour l\'ouvrir : --smtp-receive on --internet-profile PROFIL --smtp-cert CERT --smtp-key CLE (docs/internet-smtp.md). Le MX et le SPF restent retenus.');
 }
 console.log(installation.registration === 'open'
-  ? `\nInscriptions OUVERTES : toute personne qui atteint le webmail peut créer un compte sur ${installation.origin}/inscription.${tor ? ' Avec Tor, donne à chaque personne sa propre clé : node infra/server/tor-access.mjs add NOM --state ' + state + '.' : ''} Pour fermer : --registration closed.`
+  ? `\nInscriptions OUVERTES : toute personne qui atteint le webmail et reçoit un code d’invitation (Administration → Installation) peut créer un compte sur ${installation.origin}/inscription.${tor ? ' Avec Tor, donne à chaque personne sa propre clé : node infra/server/tor-access.mjs add NOM --state ' + state + '.' : ''} Pour fermer : --registration closed.`
   : '\nInscriptions fermées. Pour permettre à d\'autres personnes de créer un compte : --registration open.');

@@ -16,6 +16,8 @@
 	import { Spinner } from '$lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
 	import { loginAddress } from '$lib/shared/account-id';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import { unlockAtLogin } from '$lib/client/pgp-session.svelte';
 
 	// Bundled PgMailCryP: sign in with the server-drawn identifier. Tor Browser
 	// has no passkeys and there is no email reset, so neither is offered.
@@ -31,11 +33,15 @@
 	let useBackup = $state(false);
 	let loading = $state(false);
 	let passkeyLoading = $state(false);
+	// Typed here only to open the OpenPGP key in this tab after sign-in. It is
+	// never part of the sign-in request and is cleared right after use.
+	let keyPassphrase = $state('');
+	let keyFile = $state<File | null>(null);
 
 	const shell = $derived(
 		step === 'credentials'
 			? {
-					title: account ? 'PgMailCryP' : 'Doota',
+					title: 'PgMailCryP',
 					description: page.url.searchParams.has('add')
 						? 'Add another account to this device.'
 						: account
@@ -43,7 +49,7 @@
 							: 'Log in to your mailbox.'
 				}
 			: step === 'entering'
-				? { title: 'Doota', description: 'Signing you in…' }
+				? { title: 'PgMailCryP', description: 'Signing you in…' }
 				: {
 						title: 'Two-factor check',
 						description: useBackup
@@ -52,8 +58,24 @@
 					}
 	);
 
+	async function openKey() {
+		if (!account || !keyPassphrase) return;
+		const passphrase = keyPassphrase, file = keyFile;
+		keyPassphrase = ''; keyFile = null;
+		try {
+			const session = await authClient.getSession();
+			const userId = session.data?.user.id;
+			if (!userId) return;
+			const opened = await unlockAtLogin(userId, passphrase, file);
+			if (!opened) toast.warning(account.tor ? 'Connecté. Clé non ouverte : choisis ton fichier de sauvegarde de clé avec la phrase de passe.' : 'Connecté. Aucune clé de cet appareil ne correspond : ouvre « Clé de l’appareil ».');
+		} catch {
+			toast.warning('Connecté, mais la phrase de passe n’ouvre pas la clé. Déverrouille-la depuis ta boîte.');
+		}
+	}
+
 	async function enter() {
 		step = 'entering';
+		await openKey();
 		// Add-account (multiSession): a session was already live, so every layout
 		// holds the previous account's data. Only a full document load resets it.
 		if (page.url.searchParams.has('add')) {
@@ -178,6 +200,35 @@
 					</Field.Description>
 					{/if}
 				</Field.Field>
+				{#if account}
+				<Field.Field>
+					<Field.Label>Phrase de passe de ta clé OpenPGP</Field.Label>
+					<InputGroup>
+						<InputGroupInput
+							type="password"
+							placeholder="Facultatif : ouvre ta clé dès la connexion"
+							bind:value={keyPassphrase}
+							autocomplete="off"
+							data-key-passphrase
+						/>
+						<InputGroupAddon align="inline-start">
+							<KeyRoundIcon />
+						</InputGroupAddon>
+					</InputGroup>
+					{#if account.tor}
+					<input
+						class="text-xs"
+						type="file"
+						accept=".asc,.pgp,.gpg"
+						aria-label="Fichier de sauvegarde de ta clé"
+						onchange={(event) => { keyFile = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }}
+					/>
+					{/if}
+					<Field.Description>
+						Reste sur cet appareil : la phrase de passe n’est jamais envoyée au serveur.{account.tor ? ' Tor Browser efface ta clé à la fermeture : choisis aussi ton fichier de sauvegarde.' : ''}
+					</Field.Description>
+				</Field.Field>
+				{/if}
 				<Field.Field>
 					<Button class="w-full" type="submit" disabled={loading || passkeyLoading}>
 						{#if loading}<Spinner class="mr-1" />{/if}

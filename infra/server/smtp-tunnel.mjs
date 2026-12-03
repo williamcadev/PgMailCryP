@@ -204,7 +204,7 @@ export async function applySmtpTunnel(input, keyFile, { applicationNamespace = f
   return { status: 'configured-not-internet-verified', role: p.role, device };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2);
   const flag = (name) => { const index = args.indexOf(name); if (index < 0 || !args[index + 1] || args[index + 1].startsWith('--')) throw new Error(`Missing ${name}`); return args[index + 1]; };
   try {

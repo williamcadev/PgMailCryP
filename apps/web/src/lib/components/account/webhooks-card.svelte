@@ -226,7 +226,7 @@
 		<div class="flex flex-col gap-4">
 			<Field.Field>
 				<Field.Label>Endpoint URL</Field.Label>
-				<Input bind:value={url} placeholder="https://hooks.example.com/doota" autocomplete="off" />
+				<Input bind:value={url} placeholder="https://hooks.example.com/pgmailcryp" autocomplete="off" />
 			</Field.Field>
 			<Field.Field>
 				<Field.Label>Events</Field.Label>
@@ -274,7 +274,7 @@
 	{/snippet}
 
 	<Card.CardDescription>
-		Doota POSTs signed event payloads (sent, delivered, bounced, complained, failed, and
+		PgMailCryP POSTs signed event payloads (sent, delivered, bounced, complained, failed, and
 		inbound-mail events) for this mailbox to your systems. Payloads carry references only — never
 		message content.
 	</Card.CardDescription>
@@ -383,7 +383,7 @@
 									<AlertDialog.Header>
 										<AlertDialog.Title>Delete this endpoint?</AlertDialog.Title>
 										<AlertDialog.Description>
-											Doota will stop delivering events to
+											PgMailCryP will stop delivering events to
 											<span class="font-mono break-all">{endpoint.url}</span>. Its delivery history
 											is dropped. This can't be undone.
 										</AlertDialog.Description>
@@ -503,7 +503,7 @@
 					{#if newSecret}
 						The only time the secret is shown.
 					{:else}
-						An https URL Doota POSTs signed event payloads to. A test event is sent on creation.
+						An https URL PgMailCryP POSTs signed event payloads to. A test event is sent on creation.
 					{/if}
 				</Dialog.Description>
 			</Dialog.Header>

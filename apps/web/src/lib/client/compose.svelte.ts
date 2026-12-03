@@ -18,6 +18,8 @@ export type ComposePrefill = {
 	/** Source message ids to forward — the HTML is composed server-side at Send
 	 * (raw email HTML never reaches the client), so marketing templates survive. */
 	forwardMessageIds?: string[];
+	/** OpenPGP mailboxes: fields decrypted on this device, never sent to the server. */
+	pgp?: import('./pgp-session.svelte').PgpPrefill;
 };
 
 class ComposeStore {

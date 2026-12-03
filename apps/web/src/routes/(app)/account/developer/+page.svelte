@@ -12,7 +12,7 @@
     "mailboxId": "mbx_…",
     "to": ["someone@example.com"],
     "subject": "Hello",
-    "text": "Sent via the Doota API"
+    "text": "Sent via the PgMailCryP API"
   }'`;
 
 	const fields: { name: string; note: string }[] = [

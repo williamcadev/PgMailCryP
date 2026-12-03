@@ -74,28 +74,30 @@ const i=JSON.parse(await readFile('/runtime/installation.json','utf8'));if(i.mod
 const db=new DatabaseSync('/runtime/native/mail.sqlite');if(db.prepare('SELECT count(*) n FROM user').get().n!==2)throw Error('Fixture users only');
 const {publicKey}=await pgp.generateKey({type:'curve25519',userIDs:[{email:'alice@'+i.domain}]});const fingerprint=(await pgp.readKey({armoredKey:publicKey})).getFingerprint().toUpperCase();
 db.prepare('INSERT INTO mailbox_pgp_key (mailbox_id,public_key_armored,fingerprint) VALUES (?,?,?)').run('pgmailcryp-test-alice',publicKey,fingerprint);db.close();`);
+  const alice = JSON.parse(await readFile(join(state, 'test-accounts.json'), 'utf8')).find((account) => account.name === 'alice').email;
   const secrets = JSON.parse(await readFile(join(state, 'secrets.json'), 'utf8'));
   const credentials = JSON.parse(await readFile(join(state, 'stalwart-admin.json'), 'utf8'));
   const url = `http://127.0.0.1:${installation.adminPort}`;
   const api = stalwartClient(url, credentials.username, credentials.password);
   const options = { url, credentialFile: join(state, 'stalwart-admin.json'), profile, tunnel, certFile: join(state, 'tls/server.crt'), keyFile: join(state, 'tls/server.key'), ingressToken: secrets.STALWART_INGRESS_TOKEN, managedFile: join(state, 'stalwart-inbound.json'), probeHook: async () => JSON.parse(await execNode('app', `
 import {readFile} from 'node:fs/promises';const s=JSON.parse(await readFile('/runtime/secrets.json','utf8'));
-const r=await fetch('http://127.0.0.1:8787/ingress/stalwart/recipient',{method:'POST',headers:{authorization:'Bearer '+s.STALWART_INGRESS_TOKEN,'content-type':'application/json'},body:JSON.stringify({context:{stage:'rcpt',protocol:{version:1}},envelope:{to:[{address:'foreign@external.invalid'}]}})});console.log(JSON.stringify({status:r.status,body:await r.json()}));`)) };
+const r=await fetch('http://127.0.0.1:8787/ingress/stalwart/recipient',{method:'POST',headers:{authorization:'Bearer '+s.STALWART_INGRESS_TOKEN,'content-type':'application/json'},body:JSON.stringify({context:{stage:'rcpt',protocol:{version:1}},envelope:{to:[{address:'foreign@external.invalid'}]}})});const c=await fetch('http://127.0.0.1:8787/ingress/stalwart/content',{method:'POST',headers:{authorization:'Bearer '+s.STALWART_INGRESS_TOKEN,'content-type':'application/json'},body:JSON.stringify({context:{stage:'data',protocol:{version:1}},message:{headers:[['Content-Type',' text/plain']],contents:'probe',size:5}})});console.log(JSON.stringify({status:r.status,body:await r.json(),content:{status:c.status,body:await c.json()}}));`)) };
   await configureStalwartInbound(options);
   const owned = JSON.parse(await readFile(options.managedFile, 'utf8'));
   await configureStalwartInbound(options);
   assert.equal(JSON.parse(await readFile(options.managedFile, 'utf8')).certificateId, owned.certificateId, 'renewal retains certificate ownership');
   assert.equal((await api('MtaHook', 'get')).list.filter((item) => item.url.endsWith('/ingress/stalwart/recipient')).length, 1);
+  assert.equal((await api('MtaHook', 'get')).list.filter((item) => item.url.endsWith('/ingress/stalwart/content') && item.stages?.data).length, 1);
   await docker(['restart', 'stalwart']);
   for (let i = 0; i < 60; i++) { try { await api('Domain', 'get'); break; } catch { if (i === 59) throw Error('Stalwart restart failed'); await delay(1000); } }
-  const plain = JSON.parse(await smtpProbe(`alice@${profile.domain}`, false));
+  const plain = JSON.parse(await smtpProbe(alice, false));
   assert.notEqual(plain.code, 250, 'MAIL without TLS cannot proceed');
-  assert.equal(JSON.parse(await smtpProbe(`alice@${profile.domain}`)).code, 250, 'activated recipient accepted with verified STARTTLS');
+  assert.equal(JSON.parse(await smtpProbe(alice)).code, 250, 'activated recipient accepted with verified STARTTLS');
   assert.equal(JSON.parse(await smtpProbe(`unknown@${profile.domain}`)).code, 550, 'unknown recipient rejected before DATA');
   assert.equal(JSON.parse(await smtpProbe('foreign@external.invalid')).code, 550, 'foreign relay denied');
   assert.equal(JSON.parse(await smtpProbe(`bob@${profile.domain}`)).code, 451, 'missing device key defers receipt');
   await docker(['stop', 'app']);
-  assert.equal(JSON.parse(await smtpProbe(`alice@${profile.domain}`)).code, 451, 'unavailable recipient gate defers receipt');
+  assert.equal(JSON.parse(await smtpProbe(alice)).code, 451, 'unavailable recipient gate defers receipt');
   await docker(['start', 'app']);
   console.log('PASS: real Stalwart, verified public STARTTLS, plaintext denial, known/unknown/keyless recipients, relay denial, hook outage and idempotent certificate ownership; no DATA submitted');
 } finally {

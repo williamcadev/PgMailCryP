@@ -25,7 +25,8 @@ import { error } from '@sveltejs/kit';
 import { BUNDLED_ORG_ID, bundledInstallation, registrationOpen } from '$lib/server/installation';
 import { ACCOUNT_ID_LENGTH, generateAccountId } from '$lib/shared/account-id';
 import * as mail from '@doota/db/mail.schema';
-import { bundledAccountSchema, bundledSetupSchema } from '$lib/shared/model/auth.zod.schema';
+import { bundledRegistrationSchema, bundledSetupSchema } from '$lib/shared/model/auth.zod.schema';
+import { consumeInvite, restoreInvite } from './invitations';
 
 type Ctx = Awaited<Auth["$context"]>;
 type Db = DrizzleD1Database<typeof schema>;
@@ -164,10 +165,11 @@ export const REGISTRATIONS_PER_HOUR = 10;
 /**
  * Self-registration on a bundled installation the administrator opened
  * (PGMAILCRYP_REGISTRATION=open). Reaching the page already required the Tor
- * client key the administrator handed out. New accounts are plain members.
+ * client key the administrator handed out, and each account also takes one
+ * single-use invitation code. New accounts are plain members.
  */
-export async function createBundledMember(input: Parameters<typeof bundledAccountSchema.parse>[0]) {
-  const value = bundledAccountSchema.parse(input);
+export async function createBundledMember(input: Parameters<typeof bundledRegistrationSchema.parse>[0]) {
+  const value = bundledRegistrationSchema.parse(input);
   const { locals, platform } = getRequestEvent();
   const config = bundledInstallation(platform?.env);
   if (!config || !registrationOpen(platform?.env)) error(403, 'Les inscriptions sont fermées sur ce serveur.');
@@ -176,7 +178,14 @@ export async function createBundledMember(input: Parameters<typeof bundledAccoun
   if (!org || org.domain !== config.domain || !await db.$count(schema.user)) error(409, 'Ce serveur n’est pas encore configuré par son administrateur.');
   const recent = await db.$count(schema.user, gt(schema.user.createdAt, new Date(Date.now() - 3_600_000)));
   if (recent >= REGISTRATIONS_PER_HOUR) error(429, 'Trop de comptes créés depuis une heure. Réessaie plus tard.');
-  return createBundledAccount(db, config.domain, org.id, 'member', value.name, value.password);
+  const invitation = await consumeInvite(db, value.invitation);
+  if (!invitation) error(403, 'Code d’invitation invalide, déjà utilisé ou expiré.');
+  try {
+    return await createBundledAccount(db, config.domain, org.id, 'member', value.name, value.password);
+  } catch (cause) {
+    await restoreInvite(db, invitation);
+    throw cause;
+  }
 }
 
 // ---------------------------------------------------------------------------

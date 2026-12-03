@@ -90,7 +90,7 @@ export async function publishStagedCloudflareDns(profile, plan, api, expectedHas
   return { status: 'staged-dns-api-verified', created: posts.length, domain: review.domain, mailActivation: 'withheld', authoritativeDnsVerification: 'still-required' };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
   const args = process.argv.slice(2), flag = (name) => args[args.indexOf(name) + 1];
   try {
     if (!['check', 'publish-staged'].includes(args[0]) || !['--profile', '--plan', '--token-file'].every((name) => args.includes(name))) throw new Error('Usage: cloudflare-dns.mjs check|publish-staged --profile PRIVATE_JSON --plan PRIVATE_JSON --token-file PRIVATE_TOKEN [--review-hash SHA256]');

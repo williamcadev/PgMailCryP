@@ -28,7 +28,9 @@
 | 🧅 **Webmail par Tor** | Adresse `.onion` avec autorisation client obligatoire : une clé d’accès par personne, retirable seule. Aucun port web ni DNS web publié. |
 | 🏠 **Auto-hébergé** | Application, serveur courriel [Stalwart](https://stalw.art), files d’envoi et données restent sur ton serveur, installés et vérifiés ensemble. |
 | 📮 **Deux transports SMTP** | Port 25 ouvert sur ta box, ou VPS externe relié par WireGuard si ton fournisseur bloque le port 25. TLS se termine sur ton serveur. |
-| 👥 **Serveur partageable** | L’administrateur peut ouvrir les inscriptions et décider si les membres écrivent seulement en interne ou aussi vers d’autres serveurs. |
+| 👥 **Serveur partageable** | Inscription sur code d’invitation à usage unique. L’administrateur décide si les membres écrivent seulement en interne ou aussi vers d’autres serveurs. |
+| 🚫 **Aucun courriel en clair** | Un courriel venu d’Internet qui n’est pas chiffré en PGP/MIME est refusé pendant la transaction SMTP (code 550), jamais accepté puis renvoyé. |
+| 📇 **Contacts vérifiés** | Tu n’écris qu’aux clés dont tu as comparé l’empreinte. Le carnet est gardé sur l’appareil et, chiffré et signé par ta clé, sur le serveur. |
 
 ## Comment ça marche
 
@@ -50,9 +52,9 @@ flowchart LR
   S <-. "ou par tunnel" .-> V <-.-> I
 ```
 
-Le serveur stocke et transporte des messages qu’il ne peut pas lire. Un courriel
-ordinaire reçu de l’extérieur est chiffré avec ta clé publique dès son arrivée,
-puis déchiffré seulement sur ton appareil.
+Le serveur stocke et transporte des messages qu’il ne peut pas lire. Par défaut,
+il n’accepte d’Internet que des messages déjà chiffrés en PGP/MIME ; ils sont
+déchiffrés seulement sur ton appareil.
 
 ## Installer
 
@@ -93,23 +95,28 @@ node infra/server/tor-access.mjs revoke NOM --state "$HOME/.pgmailcryp"  # lui r
 ```
 
 Remets-lui sa clé (`tor/client/NOM.key`) par un canal privé, avec l’adresse
-`.onion`. Si les inscriptions sont ouvertes, la personne crée son compte avec
-le bouton « Créer un compte ». Dans *Administration → Installation*, tu choisis
+`.onion` et un code d’invitation à usage unique (*Administration → Installation
+→ Invitations*). Si les inscriptions sont ouvertes, la personne crée son compte
+avec le bouton « Créer un compte ». Dans *Administration → Installation*, tu choisis
 si les membres peuvent écrire hors de ton serveur.
 
 ### Sauvegarder et mettre à jour
 
-Les [outils de maintenance](docs/backup-restore.md) font des sauvegardes
-chiffrées, des restaurations vérifiées et des mises à jour avec image de
-récupération. Les clés privées OpenPGP ne sont jamais sur le serveur : chaque
+Une tâche quotidienne (`infra/server/routine.sh`) fait une sauvegarde chiffrée,
+garde les plus récentes et renouvelle le certificat SMTP par DNS-01. Le
+renouvellement automatique demande un jeton Cloudflare limité à *Zone → DNS →
+Edit* sur ta seule zone ; sans lui, la tâche t’avertit 30 jours avant
+l’expiration. Les [outils de maintenance](docs/backup-restore.md) font aussi des
+restaurations vérifiées et des mises à jour avec image de récupération. Les clés privées OpenPGP ne sont jamais sur le serveur : chaque
 personne exporte sa propre sauvegarde chiffrée.
 
 ## Ce que le serveur peut encore voir
 
 PgMailCryP ne promet ni un chiffrement parfait ni un accès « zéro » global :
 
-- **Courriel ordinaire entrant :** le serveur SMTP qui le reçoit le voit en
-  clair avant de le chiffrer. TLS protège la liaison, pas contre ce serveur.
+- **Courriel ordinaire entrant :** refusé par défaut. Si l’administrateur
+  l’accepte (*Administration → Installation*), le serveur qui le reçoit le voit
+  en clair avant de le chiffrer. TLS protège la liaison, pas contre ce serveur.
 - **Métadonnées :** expéditeur et destinataires de l’enveloppe SMTP, taille et
   horaires restent visibles des serveurs. Le pseudo, lui, est dans la partie
   chiffrée.

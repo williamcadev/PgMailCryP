@@ -11,7 +11,7 @@
 		if (!updated.current || prompted) return;
 		prompted = true;
 		toast('Update ready', {
-			description: 'A new version of Doota is available — restart to get it.',
+			description: 'A new version of PgMailCryP is available — restart to get it.',
 			duration: Number.POSITIVE_INFINITY,
 			action: { label: 'Restart', onClick: () => location.reload() }
 		});

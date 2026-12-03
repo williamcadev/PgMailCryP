@@ -1,5 +1,5 @@
 {
-  "//": "Shared base for the non-SvelteKit workspace members (packages/*, the Workers). apps/web + apps/landing keep their own SvelteKit-generated tsconfig.",
+  "//": "Shared base for the non-SvelteKit workspace members (packages/*, the Workers). apps/web keeps its own SvelteKit-generated tsconfig.",
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "bundler",

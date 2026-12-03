@@ -389,7 +389,7 @@ const REQUIRE_2FA_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
  * Toggle the org-wide 2FA mandate (owner/admin only). Enabling sets a 7-day
  * grace deadline so existing members are prompted first, then blocked at the
  * guard. Flipping to instant lockout would be a support incident. Disabling
- * clears the deadline. API keys are exempt by construction (docs/2fa.md).
+ * clears the deadline. API keys are exempt by construction (docs/doota/2fa.md).
  */
 export const setOrgRequire2fa = command(
   z.object({ orgId: z.string().min(1), required: z.boolean() }),

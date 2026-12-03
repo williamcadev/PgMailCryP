@@ -99,7 +99,7 @@ describe("welcome message — RFC822 shape", () => {
     const { raw } = buildWelcomeRaw(INPUT);
     const parsed = (await PostalMime.parse(raw)) as any;
 
-    expect(parsed.subject).toBe("Welcome to Doota");
+    expect(parsed.subject).toBe("Welcome to PgMailCryP");
     // Both halves of the multipart/alternative must survive: the HTML is what
     // renders, the text twin is what gets indexed and shown as list preview.
     expect(parsed.html).toContain("Conversations, not messages");
@@ -175,9 +175,9 @@ describe("welcome message — seeding", () => {
     const stored = r2.store.get(job.r2RawKey);
     expect(stored).toBeTruthy();
     // Stored encrypted: the plaintext subject must not be readable off the bytes.
-    expect(new TextDecoder().decode(stored!)).not.toContain("Welcome to Doota");
+    expect(new TextDecoder().decode(stored!)).not.toContain("Welcome to PgMailCryP");
     const round = await getDecryptedBlob(r2 as never, job.r2RawKey, ck);
-    expect(new TextDecoder().decode(round!)).toContain("Welcome to Doota");
+    expect(new TextDecoder().decode(round!)).toContain("Welcome to PgMailCryP");
   });
 
   it("materializes into a normal message and inbox delivery", async () => {

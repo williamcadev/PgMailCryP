@@ -236,7 +236,7 @@
 		const lines = [
 			'BEGIN:VCALENDAR',
 			'VERSION:2.0',
-			'PRODID:-//Doota//Invite//EN',
+			'PRODID:-//PgMailCryP//Invite//EN',
 			'BEGIN:VEVENT',
 			`UID:${invite.uid}`,
 			`DTSTART:${dt(invite.startMs, invite.allDay)}`,

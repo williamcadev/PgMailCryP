@@ -167,3 +167,44 @@ export const retryPgpSend = command(z.object({ mailboxId: MailboxId, id: ObjectI
 	await env.MAIL_OUT_QUEUE.send({ kind: 'pgp', submissionId: row.id });
 	return { queued: true };
 });
+
+/** The encrypted, signed contact book: the server stores bytes it cannot read. */
+export const readPgpContactBook = command(MailboxId, async (mailboxId) => {
+	const db = await requireMailboxAccess(mailboxId);
+	return await db.query.pgpContactBook.findFirst({
+		where: and(eq(mail.pgpContactBook.mailboxId, mailboxId), eq(mail.pgpContactBook.userId, getRequestEvent().locals.user!.id)),
+		columns: { ciphertext: true, revision: true, updatedAt: true },
+	}) ?? null;
+});
+
+export const savePgpContactBook = command(z.object({ mailboxId: MailboxId, revision: z.number().int().min(0), ciphertext: Armor }), async (input) => {
+	const db = await requireMailboxAccess(input.mailboxId);
+	const userId = getRequestEvent().locals.user!.id;
+	try { await validatePgpCiphertext(input.ciphertext); } catch { error(400, 'Only an encrypted contact book is accepted'); }
+	const updatedAt = new Date();
+	const owner = and(eq(mail.pgpContactBook.mailboxId, input.mailboxId), eq(mail.pgpContactBook.userId, userId));
+	const written = input.revision === 0
+		? await db.insert(mail.pgpContactBook).values({ mailboxId: input.mailboxId, userId, ciphertext: input.ciphertext, revision: 1, updatedAt }).onConflictDoNothing().returning({ revision: mail.pgpContactBook.revision })
+		: await db.update(mail.pgpContactBook).set({ ciphertext: input.ciphertext, revision: input.revision + 1, updatedAt }).where(and(owner, eq(mail.pgpContactBook.revision, input.revision))).returning({ revision: mail.pgpContactBook.revision });
+	if (!written.length) error(409, 'Contact book revision conflict');
+	return { revision: written[0].revision };
+});
+
+/** Addresses of this server this mailbox already wrote to, with whether the
+ * directory has a key for them. Discovery only: fingerprints are compared on
+ * the device before a contact is trusted. */
+export const pgpCorrespondents = query(MailboxId, async (mailboxId) => {
+	const db = await requireMailboxAccess(mailboxId);
+	const box = await db.query.mailbox.findFirst({ where: eq(mail.mailbox.id, mailboxId), columns: { address: true } });
+	const domain = box?.address.split('@')[1];
+	const rows = await db.select({ address: mail.pgpOutboxRecipient.address, last: sql<number>`max(${mail.pgpOutboxMessage.createdAt})` })
+		.from(mail.pgpOutboxRecipient).innerJoin(mail.pgpOutboxMessage, eq(mail.pgpOutboxMessage.id, mail.pgpOutboxRecipient.submissionId))
+		.where(and(eq(mail.pgpOutboxMessage.mailboxId, mailboxId), eq(mail.pgpOutboxMessage.userId, getRequestEvent().locals.user!.id)))
+		.groupBy(mail.pgpOutboxRecipient.address).orderBy(desc(sql`2`)).limit(500);
+	const internal = rows.filter((row) => row.address.toLowerCase().split('@')[1] === domain && row.address.toLowerCase() !== box?.address.toLowerCase());
+	return Promise.all(internal.map(async (row) => {
+		const recipient = await resolveRecipient(db, row.address);
+		const key = recipient ? await db.query.mailboxPgpKey.findFirst({ where: eq(mail.mailboxPgpKey.mailboxId, recipient.mailboxId), columns: { fingerprint: true } }) : undefined;
+		return { address: row.address.toLowerCase(), lastSentAt: row.last ? new Date(row.last) : null, fingerprint: key?.fingerprint ?? null };
+	}));
+});

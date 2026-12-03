@@ -41,7 +41,9 @@ const bindIPv4 = await run('docker', ['network', 'inspect', 'bridge', '--format'
 if (!/^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(bindIPv4)) throw new Error('The direct fixture requires an internal Docker gateway');
 
 // Real DATA submission over verified STARTTLS. Passed on stdin, never in argv.
-const deliver = (host, to, marker) => `
+// Encrypted: PGP/MIME, accepted; anything else is refused at the end of DATA.
+const pgpLines = (marker) => ['MIME-Version: 1.0', `Comments: ${marker}-body`, 'Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="b1"', '', '--b1', 'Content-Type: application/pgp-encrypted', '', 'Version: 1', '--b1', 'Content-Type: application/octet-stream', '', '-----BEGIN PGP MESSAGE-----', '', 'wcBMA0f', '-----END PGP MESSAGE-----', '--b1--'];
+const deliver = (host, to, marker, encrypted = true) => `
 import { connect } from 'node:net'; import { connect as secure } from 'node:tls'; import { createInterface } from 'node:readline';
 const socket = connect(25, ${JSON.stringify(host)}); let active = socket, input, lines = [], waiting = [];
 const timer = setTimeout(() => { console.error('SMTP delivery timed out'); process.exit(1); }, 60000);
@@ -51,8 +53,8 @@ const expect = async (code, text) => { if (text) active.write(text + '\\r\\n'); 
 attach(socket); await expect(220); await expect(250, 'EHLO sender.invalid'); await expect(220, 'STARTTLS'); input.close(); lines = [];
 active = await new Promise((a, r) => { const s = secure({ socket, servername: ${JSON.stringify(profile.smtpHostname)}, rejectUnauthorized: true }, () => a(s)); s.once('error', r); }); attach(active);
 await expect(250, 'EHLO sender.invalid'); await expect(250, 'MAIL FROM:<sender@external.invalid>'); await expect(250, ${JSON.stringify(`RCPT TO:<${to}>`)}); await expect(354, 'DATA');
-await expect(250, ['From: <sender@external.invalid>', ${JSON.stringify(`To: <${to}>`)}, ${JSON.stringify(`Subject: ${marker}-subject`)}, ${JSON.stringify(`Message-ID: <${marker}@external.invalid>`)}, '', ${JSON.stringify(`${marker}-body`)}, '.'].join('\\r\\n'));
-clearTimeout(timer); active.write('QUIT\\r\\n'); active.destroy(); console.log('accepted');`;
+await expect(${encrypted ? 250 : 550}, ['From: <sender@external.invalid>', ${JSON.stringify(`To: <${to}>`)}, ${JSON.stringify(`Subject: ${marker}-subject`)}, ${JSON.stringify(`Message-ID: <${marker}@external.invalid>`)}, ...${JSON.stringify(encrypted ? pgpLines(marker) : ['', `${marker}-body`])}, '.'].join('\\r\\n'));
+clearTimeout(timer); active.write('QUIT\\r\\n'); active.destroy(); console.log(${JSON.stringify(encrypted ? 'accepted' : 'refused')});`;
 
 async function exercise(mode, port) {
   const root = await mkdtemp(join(tmpdir(), `pgmailcryp-receive-${mode}-`)), state = join(root, 'state');
@@ -71,11 +73,13 @@ async function exercise(mode, port) {
     await writeFile(profileFile, JSON.stringify(profile));
     const install = (...args) => run('node', [fileURLToPath(new URL('../local/install.mjs', import.meta.url)), '--domain', profile.domain, '--state', state, '--port', String(port), '--skip-build', ...args]);
     const host = mode === 'direct' ? bindIPv4 : tunnel.originAddress;
-    const send = (marker) => (mode === 'direct' ? run('node', ['--input-type=module'], { input: deliver(host, `alice@${profile.domain}`, marker), capture: true }) : execNode(deliver(host, `alice@${profile.domain}`, marker)));
+    let alice;
+    const send = (marker, encrypted) => (mode === 'direct' ? run('node', ['--input-type=module'], { input: deliver(host, alice, marker, encrypted), capture: true }) : execNode(deliver(host, alice, marker, encrypted)));
     const listening = async () => JSON.parse(await execNode(`import { connect } from 'node:net';
 const s = connect(25, ${JSON.stringify(mode === 'direct' ? '127.0.0.1' : host)}); s.once('connect', () => { console.log('true'); s.destroy(); }); s.once('error', () => console.log('false'));`));
 
     await install('--test-accounts');
+    alice = JSON.parse(await readFile(join(state, 'test-accounts.json'), 'utf8')).find((account) => account.name === 'alice').email;
     assert.equal(await listening(), false, 'transport choice alone never opens receipt');
     await install('--smtp-receive', 'on', '--internet-profile', profileFile, '--smtp-cert', certFile, '--smtp-key', keyFile);
     assert.equal(await listening(), true);
@@ -116,7 +120,7 @@ import { readFile } from 'node:fs/promises'; import { randomUUID, createHash } f
 import { buildPgpWire } from '/app/packages/mail-core/src/pgp-wire.ts';
 const require = createRequire('/app/apps/web/package.json'), pgp = await import(require.resolve('openpgp'));
 const { PGP_SMTP_RELAY_TOKEN: token } = JSON.parse(await readFile('/runtime/secrets.json', 'utf8'));
-const from = 'alice@${profile.domain}', to = ${JSON.stringify(to)}, id = randomUUID();
+const from = '${alice}', to = ${JSON.stringify(to)}, id = randomUUID();
 const key = await pgp.readPrivateKey({ armoredKey: ${JSON.stringify(privateKey)} });
 const ciphertext = await pgp.encrypt({ message: await pgp.createMessage({ text: 'outgoing' }), encryptionKeys: key.toPublic() });
 const raw = ${JSON.stringify(kind)} === 'plain' ? Buffer.from('From: ' + from + '\\r\\nTo: ' + to + '\\r\\nSubject: plain\\r\\n\\r\\nreadable') : Buffer.from(buildPgpWire({ from, to: [to], cc: [], ciphertext, messageId: '<' + id + '@${profile.domain}>' }));
@@ -133,7 +137,7 @@ import { readFile } from 'node:fs/promises'; import { createRequire } from 'node
 const require = createRequire('/app/apps/server/package.json'), { createTransport } = require('nodemailer');
 const { SMTP_RELAY_PASSWORD: pass } = JSON.parse(await readFile('/runtime/secrets.json', 'utf8'));
 const t = createTransport({ host: '127.0.0.1', port: 1587, ignoreTLS: true, auth: { user: 'pgmailcryp-transport@${profile.domain}', pass } });
-await t.sendMail({ envelope: { from: 'alice@${profile.domain}', to: ['${external}'] }, from: 'alice@${profile.domain}', to: '${external}', subject: 'held', text: 'held' }); t.close();`);
+await t.sendMail({ envelope: { from: '${alice}', to: ['${external}'] }, from: '${alice}', to: '${external}', subject: 'held', text: 'held' }); t.close();`);
       await new Promise((accept) => setTimeout(accept, 6000));
       const held = await queued();
       assert.equal(held.length, 1, 'the closed route holds the message');
@@ -181,7 +185,7 @@ for (let i = 0; i < 60 && !(result.bounce && result.signed); i++) {
   await new Promise((a) => setTimeout(a, 1000));
 }
 console.log(JSON.stringify(result));`;
-      assert.equal(await bridge(`alice@${profile.domain}`), 202);
+      assert.equal(await bridge(alice), 202);
       assert.deepEqual(JSON.parse(await execNode(received)), { bounce: true, signed: true });
       await install('--smtp-send', 'off');
       assert.equal(await bridge(external), 403, 'off restores the recipient limit');
@@ -191,6 +195,8 @@ console.log(JSON.stringify(result));`;
     const first = `pgm${randomBytes(12).toString('hex')}`, second = `pgm${randomBytes(12).toString('hex')}`;
     assert.equal(await send(first), 'accepted');
     assert.deepEqual(await stored([first]), { received: 1, objects: 1, leaks: 0 });
+    const plain = `pgm${randomBytes(12).toString('hex')}`;
+    assert.equal(await send(plain, false), 'refused', 'plaintext refused inside the SMTP transaction');
     const owned = JSON.parse(await readFile(join(state, 'stalwart-inbound.json'), 'utf8')).certificateId;
     await install(); // A plain rerun must reopen receipt with the saved settings.
     assert.equal(await listening(), true);

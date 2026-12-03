@@ -59,7 +59,8 @@
     "./pgp-wire": "./src/pgp-wire.ts",
     "./pgp-outbound": "./src/pgp-outbound.ts",
     "./pgp-policy": "./src/pgp-policy.ts",
-    "./send-scope": "./src/send-scope.ts"
+    "./send-scope": "./src/send-scope.ts",
+    "./inbound-policy": "./src/inbound-policy.ts"
   },
   "dependencies": {
     "@doota/db": "workspace:*",

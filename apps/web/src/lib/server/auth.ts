@@ -128,7 +128,7 @@ function buildAuth(db?: DrizzleD1Database<typeof schema>, kv?: KVNamespace) {
       },
       autoSignInAfterVerification: false,
     },
-    appName: `Doota`,
+    appName: `PgMailCryP`,
     // ORIGINS entries are full origins (protocol included) — better-auth uses
     // them verbatim as trusted origins; the canonical first entry is the
     // fallback base URL when a request can't resolve one.

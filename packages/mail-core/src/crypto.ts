@@ -134,7 +134,7 @@ export async function packBlob(ck: ContentKey, data: Uint8Array): Promise<Uint8A
  * without our 0x01 envelope byte is rejected by decryptBytes (fail closed), so
  * a plaintext or tampered-down blob can never be served as content — the
  * zero-access-at-rest guarantee holds. (Legacy plaintext must be re-encrypted
- * before release; see docs/pre-release.md re-materialize step.) */
+ * before release; see docs/doota/pre-release.md re-materialize step.) */
 export async function unpackBlob(ck: ContentKey, blob: Uint8Array): Promise<Uint8Array> {
   return pipe(await decryptBytes(ck, blob), "gunzip");
 }

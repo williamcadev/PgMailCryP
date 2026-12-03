@@ -29,7 +29,7 @@
         </h1>
         <p class="text-muted-foreground text-sm">
             {#if data.bundledInstallation}{data.torAccess ? 'Active la double authentification (TOTP) pour continuer. Enregistre aussi tes codes de secours.' : 'Active la double authentification et une passkey pour continuer.'} Tu créeras ensuite ta clé OpenPGP sur ton appareil.
-            {:else}A few steps before you can access Doota. {doneCount} of {steps.length} done.{/if}
+            {:else}A few steps before you can access PgMailCryP. {doneCount} of {steps.length} done.{/if}
         </p>
         <div
             class="bg-muted mt-1 h-1.5 w-full overflow-hidden rounded-full"
@@ -136,7 +136,7 @@
         </div>
         <p class="text-muted-foreground text-xs">
             Already have mail elsewhere? Import a <span class="font-mono">.mbox</span> export from
-            Gmail, another Doota, or most other mail apps. It lands in Archive under a dated label,
+            Gmail, another PgMailCryP server, or most other mail apps. It lands in Archive under a dated label,
             so it won't bury anything. You can also do this later from Settings → Mail.
         </p>
         <ImportCard />

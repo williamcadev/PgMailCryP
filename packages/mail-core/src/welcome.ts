@@ -27,7 +27,7 @@ export type WelcomeInput = {
   displayName?: string | null;
   /** Sender address; the org's own (senderAddress(db, org.domain).email). */
   from: string;
-  /** Display name for the From header; defaults to "Doota". */
+  /** Display name for the From header; defaults to "PgMailCryP". */
   fromName?: string | null;
   /** App base URL, for the links in the body. */
   appOrigin: string;
@@ -78,7 +78,7 @@ export function buildWelcomeRaw(input: WelcomeInput): { raw: string; messageId: 
   const lines = [
     `${greeting}`,
     ``,
-    `This is ${input.address} — your address on this Doota. Anything sent here lands in this inbox.`,
+    `This is ${input.address} — your address on this PgMailCryP server. Anything sent here lands in this inbox.`,
     ``,
     `A few things that aren't obvious:`,
     ``,
@@ -87,7 +87,7 @@ export function buildWelcomeRaw(input: WelcomeInput): { raw: string; messageId: 
     `* Press ? anywhere for the keyboard shortcuts, and Cmd-K (Ctrl-K) to search.`,
     `* Your mail is yours. Settings has an export that produces a standard mbox file, with nothing held back.`,
     ``,
-    `Doota generated this message locally when your mailbox was created — nobody sent it, and it never crossed the network. Archive or delete it whenever you like.`,
+    `PgMailCryP generated this message locally when your mailbox was created — nobody sent it, and it never crossed the network. Archive or delete it whenever you like.`,
     ``,
     `Open the app: ${origin}/app`,
   ];
@@ -96,7 +96,7 @@ export function buildWelcomeRaw(input: WelcomeInput): { raw: string; messageId: 
   const html = [
     `<!doctype html><html><body style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:15px;line-height:1.6;color:#1a1a1a">`,
     `<p>${esc(greeting)}</p>`,
-    `<p>This is <strong>${esc(input.address)}</strong> — your address on this Doota. Anything sent here lands in this inbox.</p>`,
+    `<p>This is <strong>${esc(input.address)}</strong> — your address on this PgMailCryP server. Anything sent here lands in this inbox.</p>`,
     `<p>A few things that aren't obvious:</p>`,
     `<ul>`,
     `<li><strong>Conversations, not messages.</strong> You're reading one right now — every reply joins this same timeline instead of landing as a separate row.</li>`,
@@ -104,7 +104,7 @@ export function buildWelcomeRaw(input: WelcomeInput): { raw: string; messageId: 
     `<li><strong>Press <code>?</code></strong> anywhere for the keyboard shortcuts, and <code>Cmd-K</code> (<code>Ctrl-K</code>) to search.</li>`,
     `<li><strong>Your mail is yours.</strong> Settings has an export that produces a standard mbox file, with nothing held back.</li>`,
     `</ul>`,
-    `<p style="color:#666;font-size:13px">Doota generated this message locally when your mailbox was created — nobody sent it, and it never crossed the network. Archive or delete it whenever you like.</p>`,
+    `<p style="color:#666;font-size:13px">PgMailCryP generated this message locally when your mailbox was created — nobody sent it, and it never crossed the network. Archive or delete it whenever you like.</p>`,
     `<p><a href="${esc(origin)}/app">Open the app</a></p>`,
     `</body></html>`,
   ].join("");
@@ -112,9 +112,9 @@ export function buildWelcomeRaw(input: WelcomeInput): { raw: string; messageId: 
   const raw =
     `Message-ID: ${messageId}${CRLF}` +
     `Date: ${rfc2822Date(date)}${CRLF}` +
-    `From: ${headerValue(input.fromName || "Doota")} <${headerValue(input.from)}>${CRLF}` +
+    `From: ${headerValue(input.fromName || "PgMailCryP")} <${headerValue(input.from)}>${CRLF}` +
     `To: ${headerValue(input.address)}${CRLF}` +
-    `Subject: Welcome to Doota${CRLF}` +
+    `Subject: Welcome to PgMailCryP${CRLF}` +
     // Marks the message as machine-generated so a vacation responder (ours or a
     // forwarding destination's) never answers it. RFC 3834.
     `Auto-Submitted: auto-generated${CRLF}` +

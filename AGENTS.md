@@ -33,6 +33,8 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
   chooses only a pseudo, carried in the encrypted protected headers, never the
   public SMTP envelope. Self-registration exists only when the installer opens
   it (`--registration open`); this installation shares its server that way.
+  Each self-registration consumes one single-use, expiring invitation code
+  drawn by the administrator; only its hash is stored.
   Members write only to the server's own addresses until the administrator
   opens external sending (organization setting, enforced at send, retry and
   delivery); administrators are never restricted.
@@ -40,6 +42,13 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
   Tor Browser disables passkeys, accepts password and TOTP without a passkey;
   TOTP stays mandatory. Tor Browser erases device storage on exit, so require a
   confirmed encrypted OpenPGP key export before publishing a key in Tor mode.
+- Incoming Internet mail that is not PGP/MIME encrypted is refused with 550
+  inside the SMTP transaction (Stalwart DATA hook), never accepted then
+  bounced. An administrator may accept plaintext explicitly (organization
+  setting, default refuse); this installation refuses it.
+- Contact books (compared fingerprints) are kept on the device and on the
+  server only encrypted to and signed by the mailbox key. Server-suggested
+  internal correspondents are never trusted without fingerprint comparison.
 - Minimize routing logs, never log bodies or credentials, and keep remote mail
   content blocked by default. Retain durable, sanitized failure diagnostics.
 - The installer must configure and verify the selected components together.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Hosted mail templates (docs/service-accounts.md § Templates). Org-scoped
+ * Hosted mail templates (docs/doota/service-accounts.md § Templates). Org-scoped
  * library; edits create immutable versions. Rendered at send with un-jinja
  * (Jinja2-like, auto-escaping), the same engine as system email
  * (src/lib/server/email/index.ts). Pure DB helpers so they're unit-testable;

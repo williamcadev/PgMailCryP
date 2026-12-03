@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Doota send SDK — a thin, Resend-shaped client over `POST /api/send`
- * (docs/service-accounts.md § SDK). Bearer-authenticated with a service-account
+ * (docs/doota/service-accounts.md § SDK). Bearer-authenticated with a service-account
  * key (`dk_…`). No secrets stored beyond the key the caller passes in.
  *
  *   const doota = new Doota("dk_live_…", { baseUrl: "https://mail.acme.com" });

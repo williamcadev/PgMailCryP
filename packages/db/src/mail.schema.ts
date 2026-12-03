@@ -6,6 +6,7 @@ import {
   integer,
   index,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/sqlite-core";
 import { user, organization } from "./auth.schema";
 
@@ -68,7 +69,7 @@ export const orgMailSettings = sqliteTable("org_mail_settings", {
   // is the grace deadline: before it members are prompted, after it unenrolled
   // sessions are blocked. Flipping this to instant-lockout would be a support
   // incident, so enabling always sets a future deadline. API keys are exempt by
-  // construction (they never hit the interactive guard). See docs/2fa.md.
+  // construction (they never hit the interactive guard). See docs/doota/2fa.md.
   require2fa: integer("require_2fa", { mode: "boolean" }).default(false).notNull(),
   require2faFrom: integer("require_2fa_from", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
@@ -151,6 +152,16 @@ export const pgpDraft = sqliteTable("pgp_draft", {
   revision: integer("revision").notNull().default(1),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 }, (t) => [index("pgp_draft_owner_idx").on(t.userId, t.mailboxId)]);
+
+/** Contact book encrypted and signed on the user's device with the mailbox
+ * key: the server keeps it across devices but can neither read nor forge it. */
+export const pgpContactBook = sqliteTable("pgp_contact_book", {
+  mailboxId: text("mailbox_id").notNull().references(() => mailbox.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  ciphertext: text("ciphertext").notNull(),
+  revision: integer("revision").notNull().default(1),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.mailboxId] })]);
 
 /** The wire MIME contains only public routing headers and encrypted content. */
 export const pgpOutboxMessage = sqliteTable("pgp_outbox_message", {
@@ -824,7 +835,7 @@ export const calendarRsvp = sqliteTable(
 );
 
 /**
- * Durable notification log (docs/notifications.md, Phase A). Structural refs
+ * Durable notification log (docs/doota/notifications.md, Phase A). Structural refs
  * only, no rendered title/body: the display string ("New message from Alice")
  * is resolved at read time from the thread's cleartext `message.fromAddr`/
  * `fromName`, so re-wording never needs a migration and no subject line leaks
@@ -877,7 +888,7 @@ export const notification = sqliteTable(
 );
 
 /**
- * Web Push subscriptions (docs/notifications.md, Phase B). One row per
+ * Web Push subscriptions (docs/doota/notifications.md, Phase B). One row per
  * browser/device that opted in. `endpoint` is the push service URL (unique);
  * `p256dh`/`auth` are the client keys the payload is encrypted to. Pruned when
  * the push service returns 404/410 (gone) or the row goes stale. This buys
@@ -1342,7 +1353,7 @@ export const webhookDelivery = sqliteTable(
  *      metadata row intact.
  * Rendered HTML is never stored: reconstruct from template + data while in TTL.
  * Variables flagged `sensitive` on the template are dropped before storage
- * (`redacted_keys` records their names). See docs/service-accounts.md.
+ * (`redacted_keys` records their names). See docs/doota/service-accounts.md.
  */
 export const sendEvent = sqliteTable(
   "send_event",
@@ -1387,7 +1398,7 @@ export const sendEvent = sqliteTable(
 );
 
 /**
- * Hosted mail templates (docs/service-accounts.md § Templates). An org-scoped
+ * Hosted mail templates (docs/doota/service-accounts.md § Templates). An org-scoped
  * library reusable by any of the org's service accounts. `current_version_id`
  * points at the live version; edits create a new immutable version so a send's
  * pinned `template_version` reproduces exactly what went out.

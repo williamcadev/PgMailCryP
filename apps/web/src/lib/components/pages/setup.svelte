@@ -77,7 +77,7 @@
 
 		<div class="w-full max-w-sm animate-in space-y-4">
 			<div class="flex flex-col space-y-1">
-				<h1 class="text-2xl font-bold tracking-wide">Doota</h1>
+				<h1 class="text-2xl font-bold tracking-wide">PgMailCryP</h1>
 				<p class="text-base text-muted-foreground">
 					Create the super admin.
 				</p>

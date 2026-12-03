@@ -116,3 +116,12 @@ describe('encrypted draft serialization', () => {
     expect(base64Bytes(compose.attachments[0].base64)).toEqual(new Uint8Array([0, 1, 2, 128, 255]));
   });
 });
+
+describe('PGP/MIME wire Date header', () => {
+  it('carries an RFC 5322 Date so receivers do not add one after DKIM signing', async () => {
+    const { buildPgpWire, rfc5322Date } = await import('@doota/mail-core/pgp-wire');
+    expect(rfc5322Date(new Date(Date.UTC(2026, 11, 3, 7, 5, 9)))).toBe('Thu, 03 Dec 2026 07:05:09 +0000');
+    const raw = new TextDecoder().decode(buildPgpWire({ from: 'a@example.test', to: ['b@example.test'], messageId: '<0123-abcd@example.test>', ciphertext: '-----BEGIN PGP MESSAGE-----\n\nx\n-----END PGP MESSAGE-----', date: new Date(0) }));
+    expect(raw).toMatch(/\r\nDate: Thu, 01 Jan 1970 00:00:00 \+0000\r\n/);
+  });
+});

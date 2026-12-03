@@ -38,6 +38,10 @@ async function fill(page, label, value) {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }, { label, value });
 }
+async function link(page, text) {
+  await page.bringToFront();
+  await page.waitForFunction((text) => { const target = [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === text); if (!target) return false; target.click(); return true; }, { timeout: 60_000 }, text);
+}
 async function visible(page, text) { await page.waitForFunction((text) => document.body.innerText.includes(text), { timeout: 90_000 }, text); }
 async function noError(page) { const error = await page.$eval('main', (main) => main.querySelector('[role="alert"]')?.textContent ?? ''); assert.equal(error, ''); }
 try {
@@ -77,61 +81,70 @@ try {
     }
     await fill(page, 'Phrase de passe', 'PGP browser phrase secrète 123!');
     await button(page, 'Déverrouiller');
-    await visible(page, 'Écrire un message');
+    await visible(page, 'Clé ouverte dans cet onglet');
     await noError(page);
     account.fingerprint = await page.evaluate(() => {
       const name = Object.keys(localStorage).find((name) => name.startsWith('pgmailcryp:key:'));
       return JSON.parse(localStorage.getItem(name)).fingerprint;
     });
   }
+  async function setInput(page, selector, value) {
+    await page.waitForSelector(selector, { timeout: 60_000 });
+    await page.evaluate(({ selector, value }) => { const input = document.querySelector(selector); input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }, { selector, value });
+  }
+  // The key opened above stays open only in this tab: move by in-app links.
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i], contact = accounts[1 - i];
-    await page.evaluate(() => document.querySelector('details').open = true);
-    await fill(page, 'Adresse du contact', contact.email);
-    await button(page, 'Chercher dans l’annuaire local');
-    await visible(page, 'Clé trouvée');
+    await link(page, 'Contacts');
+    await page.waitForSelector('[data-contacts]');
+    await visible(page, 'Carnet sauvegardé chiffré sur le serveur');
+    await setInput(page, 'input[aria-label="Adresse du contact"]', contact.email);
+    await button(page, 'Chercher sa clé');
+    await visible(page, 'Empreinte annoncée par ce serveur');
     await fill(page, 'Empreinte complète comparée', contact.fingerprint);
-    await button(page, 'Enregistrer la clé comparée');
-    await visible(page, 'Clé du contact enregistrée');
+    await button(page, 'Enregistrer le contact');
+    await visible(page, 'Contact enregistré et sauvegardé chiffré sur le serveur');
+    await page.waitForSelector(`[data-contact="${contact.email}"]`);
   }
   const [alice, bob] = pages;
-  const readCount = (page) => page.evaluate(() => [...document.querySelectorAll('button')].filter((button) => button.textContent.trim() === 'Lire sur cet appareil').length);
-  if (process.env.PGP_TEST_EXISTING_MESSAGES === '1') {
-    for (const page of pages) {
-      await button(page, 'Actualiser la réception');
-      assert.ok(await readCount(page), 'restored inbox contains previously delivered mail');
-      await button(page, 'Lire sur cet appareil');
-      await visible(page, 'Signature vérifiée avec la clé comparée');
-      assert.ok(await page.evaluate(() => [...document.querySelectorAll('main section h2')].some((heading) => /PGP_BROWSER_\d+/.test(heading.textContent))), 'previously stored subject decrypts on the original device');
-      await noError(page);
-    }
+  for (const page of pages) { await link(page, 'Inbox'); await page.waitForSelector('[data-pgp-mailbox]'); }
+  async function openRow(page, subject) {
+    return page.evaluate((subject) => { const row = [...document.querySelectorAll('[data-pgp-mailbox] button')].find((b) => b.innerText.includes(subject)); row?.click(); return !!row; }, subject);
   }
   async function receive(page, expectedSubject) {
     await page.bringToFront();
+    await link(page, 'Inbox');
     for (let attempt = 0; attempt < 60; attempt++) {
-      await button(page, 'Actualiser la réception');
-      for (let index = 0; index < Math.min(5, await readCount(page)); index++) {
-        await page.evaluate((index) => [...document.querySelectorAll('button')].filter((button) => button.textContent.trim() === 'Lire sur cet appareil')[index]?.click(), index);
-        await page.waitForFunction(() => [...document.querySelectorAll('button')].filter((button) => button.textContent.trim() === 'Lire sur cet appareil').every((button) => !button.disabled), { timeout: 30_000 });
-        if (await page.evaluate((subject) => [...document.querySelectorAll('main section h2')].some((heading) => heading.textContent === subject), expectedSubject)) return;
-      }
+      await page.evaluate(() => document.querySelector('[data-pgp-mailbox] [title="Actualiser"]')?.click());
       await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (await openRow(page, expectedSubject) && await page.waitForFunction((subject) => [...document.querySelectorAll('[data-pgp-mailbox] h2')].some((h) => h.textContent.trim() === subject), { timeout: 30_000 }, expectedSubject).then(() => true, () => false)) return;
     }
     throw new Error('Expected decrypted SMTP reception not found within the deadline');
   }
-  await fill(alice, 'À (', accounts[1].email);
-  await fill(alice, 'Objet (chiffré)', `${marker} sujet`);
-  await fill(alice, 'Message', `${marker} contenu confidentiel é`);
-  const file = await alice.$('input[type="file"][multiple]');
+  if (process.env.PGP_TEST_EXISTING_MESSAGES === '1') {
+    for (const page of pages) {
+      await link(page, 'Inbox');
+      await page.waitForFunction(() => /PGP_BROWSER_\d+/.test(document.querySelector('[data-pgp-mailbox]').innerText), { timeout: 90_000 });
+      await noError(page);
+    }
+  }
+  async function composeTo(page, to, subject, body) {
+    await page.bringToFront();
+    await page.evaluate(() => [...document.querySelectorAll('button[title="Compose"]')].find((b) => b.offsetParent)?.click());
+    await page.waitForSelector('[data-pgp-compose] textarea', { timeout: 60_000 });
+    if (to) await fill(page, 'À', to);
+    if (subject) await fill(page, 'Objet (chiffré)', subject);
+    if (body) await fill(page, 'Message', body);
+  }
+  await composeTo(alice, accounts[1].email, `${marker} sujet`, `${marker} contenu confidentiel é`);
+  const file = await alice.$('[data-pgp-compose] input[type="file"][multiple]');
   await file.uploadFile(attachment);
   await visible(alice, `${marker}.bin`);
   await visible(alice, 'Brouillon chiffré sauvegardé');
-  await noError(alice);
   assert.ok(!(await alice.evaluate(() => JSON.stringify(localStorage))).includes(marker), 'no plaintext content in localStorage');
-  await button(alice, 'Chiffrer, signer et envoyer');
-  await visible(alice, 'Envoi chiffré mis en file');
+  await button(alice, 'Chiffrer et envoyer');
+  await alice.waitForFunction(() => !document.querySelector('[data-pgp-compose]'), { timeout: 60_000 });
   await receive(bob, `${marker} sujet`);
-  await visible(bob, `${marker} sujet`);
   await visible(bob, `${marker} contenu confidentiel é`);
   await visible(bob, 'Signature vérifiée avec la clé comparée');
   await bob.evaluate(() => {
@@ -144,27 +157,50 @@ try {
   });
   await button(bob, `Télécharger ${marker}.bin`);
   assert.deepEqual(await bob.evaluate(() => window.pgpTestDownload), Array.from(bytes), 'exact attachment bytes recovered in browser');
-  await button(alice, 'Lire ma copie chiffrée');
+  await link(alice, 'Sent');
+  await alice.waitForFunction((subject) => document.querySelector('[data-pgp-mailbox]').innerText.includes(subject), { timeout: 90_000 }, `${marker} sujet`);
+  await openRow(alice, `${marker} sujet`);
   await visible(alice, `${marker} contenu confidentiel é`);
   await visible(alice, 'Signature vérifiée avec la clé comparée');
-  await button(bob, 'Répondre chiffré');
-  await button(bob, 'Chiffrer, signer et envoyer');
-  await visible(bob, 'Envoi chiffré mis en file');
+  await button(bob, 'Répondre');
+  await bob.waitForSelector('[data-pgp-compose] textarea', { timeout: 60_000 });
+  await button(bob, 'Chiffrer et envoyer');
+  await bob.waitForFunction(() => !document.querySelector('[data-pgp-compose]'), { timeout: 60_000 });
   await receive(alice, `Re: ${marker} sujet`);
-  await visible(alice, `Re: ${marker} sujet`);
   await visible(alice, 'Signature vérifiée avec la clé comparée');
-  await button(bob, 'Transférer chiffré');
-  await fill(bob, 'À (', accounts[0].email);
-  await button(bob, 'Chiffrer, signer et envoyer');
-  await visible(bob, 'Envoi chiffré mis en file');
+  await receive(bob, `${marker} sujet`);
+  await button(bob, 'Transférer');
+  await bob.waitForSelector('[data-pgp-compose] textarea', { timeout: 60_000 });
+  await fill(bob, 'À', accounts[0].email);
+  await button(bob, 'Chiffrer et envoyer');
+  await bob.waitForFunction(() => !document.querySelector('[data-pgp-compose]'), { timeout: 60_000 });
   await receive(alice, `Fwd: ${marker} sujet`);
-  await visible(alice, `Fwd: ${marker} sujet`);
   await visible(alice, `Télécharger ${marker}.bin`);
   await noError(alice); await noError(bob);
+  // Tor Browser erases contacts on exit: the passphrase typed at login opens
+  // the key, and the encrypted contact book comes back from the server.
+  await alice.evaluate(() => { for (const name of Object.keys(localStorage)) if (name.startsWith('pgmailcryp:contacts')) localStorage.removeItem(name); });
+  await alice.evaluate(() => fetch('/api/auth/sign-out', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
+  await alice.goto(`${base}/login`);
+  await alice.waitForSelector('[data-key-passphrase]', { timeout: 60_000 });
+  await alice.waitForNetworkIdle({ idleTime: 1000, timeout: 60_000 }).catch(() => {});
+  const login = { 'input[autocomplete="username"]': accounts[0].email.split('@')[0], 'input[autocomplete="current-password"]': accounts[0].password, '[data-key-passphrase]': 'PGP browser phrase secrète 123!' };
+  for (const [selector, value] of Object.entries(login)) { await alice.click(selector); await alice.type(selector, value); }
+  assert.deepEqual(await alice.evaluate((selectors) => selectors.map((s) => document.querySelector(s).value.length), Object.keys(login)), Object.values(login).map((v) => v.length), 'login fields filled');
+  await button(alice, 'Se connecter');
+  await alice.waitForSelector('[data-pgp-mailbox]', { timeout: 90_000 });
+  await composeTo(alice, accounts[1].email, `${marker} après connexion`, 'clé ouverte à la connexion');
+  assert.ok(!(await alice.evaluate(() => document.body.innerText.includes('Déverrouille ta clé'))), 'key already open after login');
+  await button(alice, 'Chiffrer et envoyer');
+  await alice.waitForFunction(() => !document.querySelector('[data-pgp-compose]'), { timeout: 60_000 });
+  await link(alice, 'Contacts');
+  await alice.waitForSelector(`[data-contact="${accounts[1].email}"]`, { timeout: 60_000 });
+  assert.ok((await alice.evaluate(() => JSON.stringify(localStorage))).includes(accounts[1].email), 'contact book restored on this device');
+  await receive(bob, `${marker} après connexion`);
   for (const page of pages) leaks.push(...await page.evaluate(() => window.pgpTestLeaks));
   assert.deepEqual(leaks, [], 'no subject/body/filename/passphrase in outgoing HTTP payloads');
   assert.deepEqual(errors, [], 'no uncaught browser errors');
-  console.log('PASS: two real browser logins, on-device keys, publication, pinned contacts, encrypted draft/send, SMTP reception, verified signatures, exact binary attachment and delivered encrypted reply/forward.');
+  console.log('PASS: two real browser logins, on-device keys, publication, pinned contacts, encrypted draft/send, SMTP reception, verified signatures, exact binary attachment, delivered encrypted reply/forward, key opened at login and encrypted contact book restored.');
 } catch (cause) {
   for (let i = 0; i < pages.length; i++) {
     await writeFile(join(tmpdir(), `pgmailcryp-browser-failure-${i}.txt`), await pages[i].evaluate(() => document.body.innerText), { mode: 0o600 });

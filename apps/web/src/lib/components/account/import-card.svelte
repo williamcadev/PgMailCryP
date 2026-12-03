@@ -189,7 +189,7 @@
 		{/if}
 	{/snippet}
 	<Card.CardDescription>
-		Bring mail in from a standard .mbox file — a Doota export, a Gmail Takeout archive, or a backup
+		Bring mail in from a standard .mbox file — a PgMailCryP export, a Gmail Takeout archive, or a backup
 		from most other mail apps.
 	</Card.CardDescription>
 	<div class="flex flex-col gap-5">

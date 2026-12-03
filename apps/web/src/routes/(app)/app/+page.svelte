@@ -50,6 +50,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { myMailboxes, myManagedMailboxIds } from '$lib/rpc/mailbox.remote';
 	import { activeMailbox as lastMailbox } from '$lib/client/active-mailbox.svelte.js';
+	import PgpMailboxView from '$lib/components/mail/pgp-mailbox-view.svelte';
 	import { showSignatures } from '$lib/client/reading-prefs';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -160,7 +161,7 @@
 		{ id: 'trash', name: 'Trash', icon: Trash2Icon }
 	] as const;
 
-	let mailboxes = $state<{ id: string; address: string; displayName: string | null }[]>([]);
+	let mailboxes = $state<{ id: string; address: string; displayName: string | null; isPersonal?: boolean }[]>([]);
 	let identities = $state<SendIdentity[]>([]);
 	onMount(async () => {
 		[mailboxes, identities] = await Promise.all([myMailboxes(), sendIdentities()]);
@@ -349,7 +350,7 @@
 		else unread.count = 0;
 	});
 	$effect(() => {
-		document.title = unread.count > 0 ? `(${unread.count}) Doota` : 'Doota';
+		document.title = unread.count > 0 ? `(${unread.count}) PgMailCryP` : 'PgMailCryP';
 	});
 
 	// Keep the open thread read: a reply landing while you're viewing it, or your
@@ -2164,6 +2165,9 @@
      scroll internally). Without it, a flex column's default min-height:auto lets
      tall content (e.g. the mail-view card stack) push the region past its height
      into the outer scroller, shifting the header and un-pinning the reply bar. -->
+{#if activeMailbox?.isPersonal && mailboxId}
+	{#key mailboxId}<PgpMailboxView {mailboxId} address={activeMailbox.address} folder={placement} />{/key}
+{:else}
 <div class="@container flex h-full min-h-0 overflow-hidden" bind:clientWidth={regionW}>
 	<!-- List pane -->
 	<!-- Single-pane swap (list or thread) until the mail region is ≥ 56rem wide;
@@ -3441,6 +3445,7 @@
 		{/if}
 	</div>
 </div>
+{/if}
 
 <!-- "Move to…" destination picker — single thread (⋯ menu) or bulk selection. -->
 <MoveSheet

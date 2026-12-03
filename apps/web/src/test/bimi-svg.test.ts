@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
 import { svgProblem, svgSafetyProblem } from "$lib/server/bimi/validate";
 
 /** The upload validator is a security boundary (we serve the SVG from our origin). */
@@ -14,12 +13,6 @@ const OK = `<?xml version="1.0"?>
 describe("BIMI svgProblem", () => {
   it("accepts a minimal Tiny-PS logo (xmlns http URL is fine)", () => {
     expect(svgProblem(OK)).toBeNull();
-  });
-
-  it("accepts the shipped Doota BIMI asset", () => {
-    const svg = readFileSync(new URL("../../../landing/static/bimi.svg", import.meta.url), "utf8");
-    expect(svgProblem(svg)).toBeNull();
-    expect(svg.length).toBeLessThan(32 * 1024);
   });
 
   it("rejects non-SVG, missing tiny-ps profile, missing title", () => {

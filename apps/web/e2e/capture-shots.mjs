@@ -6,7 +6,7 @@
 //
 // Raw PNGs land in .shots/raw/<screen>-<form>-<theme>.png at the repo root
 // (gitignored) — polish them, then move the keepers into
-// apps/docs/public/media/.
+// the documentation or README.
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

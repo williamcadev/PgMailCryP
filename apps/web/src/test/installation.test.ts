@@ -6,7 +6,8 @@ import { makeDb } from './mail-db';
 import { setRequestEvent } from './stubs/app-server';
 import { createBundledGenesis, createBundledMember, REGISTRATIONS_PER_HOUR } from '$lib/server/auth/escape-hatches';
 import { generateAccountId, isAccountId, loginAddress } from '$lib/shared/account-id';
-import { bundledInstallation, installationStatus, setMemberSend, transportHealth } from '$lib/server/installation';
+import { bundledInstallation, createInvitations, installationStatus, revokeInvitation, setMemberSend, transportHealth } from '$lib/server/installation';
+import { issueInvites, listInvites, MAX_ACTIVE_INVITES, normalizeInvite } from '$lib/server/auth/invitations';
 import { getOnboardingStatus } from '$lib/server/onboarding';
 import { invalidateDomainCache } from '@doota/db/org-domains';
 
@@ -84,7 +85,9 @@ describe('bundled first-run configuration', () => {
 
 describe('bundled self-registration', () => {
   const open = { ...env, PGMAILCRYP_REGISTRATION: 'open' };
-  const member = () => ({ name: 'Camille 🌿', password: 'another-strong-password' });
+  let codes: string[] = [];
+  const member = () => ({ name: 'Camille 🌿', password: 'another-strong-password', invitation: codes.pop() ?? 'AAAAA-AAAAA-AAAAA-AAAAA' });
+  async function admin() { const result = await createBundledGenesis(input()); codes = await issueInvites(db, result.id, 20); event(open); return result; }
   it('stays closed unless the installer opened it, and needs a configured server', async () => {
     await expect(createBundledMember(member())).rejects.toMatchObject({ status: 403 });
     event({ ...env, PGMAILCRYP_REGISTRATION: 'yes' }); await expect(createBundledMember(member())).rejects.toMatchObject({ status: 403 });
@@ -92,10 +95,9 @@ describe('bundled self-registration', () => {
     expect(adapter.createUser).not.toHaveBeenCalled();
   });
   it('creates a plain member with a random identifier, its own mailbox and the pseudo as display name only', async () => {
-    const admin = await createBundledGenesis(input());
-    event(open);
+    const first = await admin();
     const result = await createBundledMember(member());
-    expect(result.accountId).not.toBe(admin.accountId);
+    expect(result.accountId).not.toBe(first.accountId);
     expect(await db.query.user.findFirst({ where: eq(schema.user.id, result.id) })).toMatchObject({ email: `${result.accountId}@example.test`, name: 'Camille 🌿', role: 'member' });
     expect(await db.query.member.findFirst({ where: eq(schema.member.userId, result.id) })).toMatchObject({ organizationId: 'pgmailcryp-bundled', role: 'member' });
     expect(await db.query.mailbox.findFirst({ where: eq(schema.mailbox.id, result.mailboxId) })).toMatchObject({ localPart: result.accountId, displayName: 'Camille 🌿', isPersonal: true });
@@ -104,14 +106,48 @@ describe('bundled self-registration', () => {
     expect(status).toMatchObject({ complete: true, steps: [] });
   });
   it('limits account creation for all Tor visitors together and removes a half-created account', async () => {
-    await createBundledGenesis(input());
-    event(open);
+    await admin();
     vi.spyOn(db, 'batch').mockRejectedValueOnce(new Error('storage unavailable'));
+    const kept = codes.at(-1)!;
     await expect(createBundledMember(member())).rejects.toThrow('storage unavailable');
+    codes.push(kept); // a failed creation gives its code back
     expect(await db.$count(schema.user)).toBe(1); expect(await db.$count(schema.mailbox)).toBe(1);
     for (let i = 1; i < REGISTRATIONS_PER_HOUR; i++) await createBundledMember(member());
+    expect(codes.length).toBeGreaterThan(0);
     await expect(createBundledMember(member())).rejects.toMatchObject({ status: 429 });
     expect(await db.$count(schema.user)).toBe(REGISTRATIONS_PER_HOUR);
+  });
+  it('needs one valid, unexpired invitation per account, used once even under concurrency', async () => {
+    await admin();
+    const code = codes.pop()!;
+    await expect(createBundledMember({ ...member(), invitation: 'ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ' })).rejects.toMatchObject({ status: 403 });
+    await expect(createBundledMember({ ...member(), invitation: 'not a code' })).rejects.toMatchObject({ status: 403 });
+    const results = await Promise.allSettled([createBundledMember({ ...member(), invitation: code.toLowerCase() }), createBundledMember({ ...member(), invitation: code.replace(/-/g, ' ') })]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    await expect(createBundledMember({ ...member(), invitation: code })).rejects.toMatchObject({ status: 403 });
+    await db.update(schema.verification).set({ expiresAt: new Date(Date.now() - 1) });
+    await expect(createBundledMember(member())).rejects.toMatchObject({ status: 403 });
+    expect(await db.$count(schema.user)).toBe(2);
+    const stored = await db.query.verification.findMany();
+    for (const row of stored) for (const c of codes) expect(JSON.stringify(row)).not.toContain(normalizeInvite(c));
+  });
+  it('lets only the installation administrator draw, list and revoke invitations', async () => {
+    const { id } = await createBundledGenesis(input());
+    const torEnv = { ...env, PGMAILCRYP_WEB_ACCESS: 'tor-only', PGMAILCRYP_REGISTRATION: 'open' };
+    await expect(createInvitations(db, id, torEnv, 1)).rejects.toMatchObject({ status: 403 });
+    await db.update(schema.user).set({ twoFactorEnabled: true });
+    const { codes: drawn } = await createInvitations(db, id, torEnv, 3);
+    expect(drawn).toHaveLength(3);
+    for (const c of drawn) expect(c).toMatch(/^[0-9A-HJKMNP-TV-Z]{5}(-[0-9A-HJKMNP-TV-Z]{5}){3}$/);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ code: 'READY' }));
+    const status = await installationStatus(db, id, torEnv);
+    expect(status.invitations).toHaveLength(3);
+    expect(JSON.stringify(status)).not.toContain(drawn[0]);
+    await revokeInvitation(db, id, torEnv, status.invitations[0].id);
+    await expect(revokeInvitation(db, id, torEnv, status.invitations[0].id)).rejects.toMatchObject({ status: 404 });
+    expect(await listInvites(db)).toHaveLength(2);
+    await expect(createInvitations(db, id, torEnv, MAX_ACTIVE_INVITES)).rejects.toMatchObject({ status: 409 });
+    expect(normalizeInvite('abcde-fghio-1l234-56789')).toBe('ABCDEFGH101123456789');
   });
   it('draws unbiased identifiers without look-alike characters and normalizes login input', () => {
     const ids = new Set(Array.from({ length: 500 }, () => generateAccountId()));

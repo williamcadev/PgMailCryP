@@ -1,9 +1,5 @@
 packages:
   - 'apps/*'
-  # docs is standalone (own lockfile + workspace file) — excluding it keeps its
-  # Astro subtree's peers (@types/node 26) out of root resolution, which was
-  # forking drizzle-orm into type-incompatible variants.
-  - '!apps/docs'
   - 'packages/*'
 
 # Single source of truth for versions that MUST stay identical across the
