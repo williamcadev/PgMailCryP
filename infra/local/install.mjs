@@ -18,7 +18,7 @@ import { bootstrapStalwart, configureStalwart, stalwartClient } from './stalwart
 
 const flags = process.argv.slice(2);
 const value = (name) => { const index = flags.indexOf(name); return index < 0 ? undefined : flags[index + 1]; };
-if (!value('--domain')) throw new Error('Usage: node infra/local/install.mjs --domain YOUR_DOMAIN [--state DIRECTORY] [--port 18787] [--smtp-mode local|direct|vps] [--web-access tor] [--registration open|closed]');
+if (!value('--domain')) throw new Error('Usage: node infra/local/install.mjs --domain YOUR_DOMAIN [--state DIRECTORY] [--port 18787] [--smtp-mode local|direct|vps] [--web-access tor] [--registration open|closed] [--volume-dir DIRECTORY]');
 const state = resolve(value('--state') ?? '.pgmailcryp-local');
 const previous = await readFile(join(state, 'installation.json'), 'utf8').then(JSON.parse).catch((error) => { if (error.code === 'ENOENT') return undefined; throw error; });
 if (flags.includes('--web-access') && value('--web-access') !== 'tor') throw new Error('Choose --web-access tor, or use --vpn-cidrs for VPN access');
@@ -111,7 +111,7 @@ if (previous && (networkChanged || movingToTor)) {
   if (!value('--backup-output') || !value('--recovery-key')) throw new Error('Changing the SMTP network or web access requires --backup-output and --recovery-key before configuration changes');
   await backup({ state, output: value('--backup-output'), keyFile: value('--recovery-key') });
 }
-const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), smtpTunnel: network.smtpTunnel, smtpTransport: network.smtpTransport, renewLocalTls: flags.includes('--renew-local-tls'), replaceOrigin: movingToTor, smtpSend: sendMode === 'on', registration, webAccess: tor ? { mode: 'tor-only' } : flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
+const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), smtpTunnel: network.smtpTunnel, smtpTransport: network.smtpTransport, renewLocalTls: flags.includes('--renew-local-tls'), replaceOrigin: movingToTor, smtpSend: sendMode === 'on', registration, volumeDir: value('--volume-dir'), webAccess: tor ? { mode: 'tor-only' } : flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
 if (receipt) await saveReceipt(state, receipt);
 else if (receiveFlag === 'off') await disableReceipt(state);
 if (sendFlag) await saveSend(state, sendFlag);

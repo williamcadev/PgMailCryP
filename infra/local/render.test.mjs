@@ -85,3 +85,23 @@ test('SMTP sidecar preserves namespace isolation and survives a configuration re
     assert.equal((await stat(join(output, 'network', 'smtp-tunnel.json'))).mode & 0o777, 0o600);
   } finally { await rm(output, { recursive: true, force: true }); }
 });
+
+test('Stalwart data can live in a chosen private folder beside the state, fixed at first install', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pgmailcryp-vault-'));
+  try {
+    const output = join(root, 'state'), volumes = join(root, 'volumes');
+    await assert.rejects(renderLocalInstall({ output, domain: 'example.net', volumeDir: join(output, 'stalwart') }), /beside the state/);
+    const metadata = await renderLocalInstall({ output, domain: 'example.net', volumeDir: volumes });
+    assert.equal(metadata.volumeDir, volumes);
+    const compose = JSON.parse(await readFile(join(output, 'compose.json'), 'utf8'));
+    for (const name of ['stalwart-config', 'stalwart-data']) {
+      assert.deepEqual(compose.volumes[name], { driver: 'local', driver_opts: { type: 'none', o: 'bind', device: join(volumes, name) } });
+      assert.equal((await stat(join(volumes, name))).mode & 0o777, 0o700);
+    }
+    assert.ok(!compose.services.app.volumes.some((volume) => volume.startsWith(volumes)), 'the application never mounts Stalwart storage');
+    assert.equal((await renderLocalInstall({ output, domain: 'example.net' })).volumeDir, volumes, 'kept on later runs');
+    await assert.rejects(renderLocalInstall({ output, domain: 'example.net', volumeDir: join(root, 'other') }), /cannot move/);
+    const plain = JSON.parse(await readFile(join((await renderLocalInstall({ output: join(root, 'plain'), domain: 'example.net' })) && join(root, 'plain'), 'compose.json'), 'utf8'));
+    assert.deepEqual(plain.volumes, { 'stalwart-config': {}, 'stalwart-data': {} }, 'Docker volumes stay the default');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

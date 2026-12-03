@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile, cp, rm, mkdtemp, access } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile, cp, rm, mkdtemp, access } from 'node:fs/promises';
 import { resolve, join, dirname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -61,7 +61,7 @@ export async function backup({ state, output, keyFile }) {
   }
 }
 
-export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, smtpBind, renewLocalTls = false }) {
+export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, smtpBind, renewLocalTls = false, volumeDir }) {
   input = resolve(input); state = resolve(state); keyFile = resolve(keyFile);
   await absent(state); outside(input, state); outside(keyFile, state);
   const key = await recoveryKey(keyFile);
@@ -82,10 +82,15 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     await run('docker', ['image', 'inspect', metadata.appImage], true);
     if (metadata.installation.smtpTunnel) await run('docker', ['image', 'inspect', metadata.tunnelImage], true);
     if (usesTor(metadata.installation)) await run('docker', ['image', 'inspect', metadata.torImage], true);
+    // A chosen Stalwart folder must start empty, like new Docker volumes.
+    if (volumeDir) for (const name of ['stalwart-config', 'stalwart-data']) {
+      const entries = await readdir(join(resolve(volumeDir), name)).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
+      if (entries.length) throw new Error('The Stalwart storage folder is not empty; restore into empty storage');
+    }
     await mkdir(state, { mode: 0o700 }); published = true;
     await cp(join(snapshot, 'state'), state, { recursive: true, force: false, errorOnExist: true });
     await rm(join(state, 'installation.json'));
-    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, smtpSend: metadata.installation.smtpSend, registration: metadata.installation.registration, smtpTunnel: metadata.installation.smtpTunnel, smtpTransport: smtpBind ? { mode: 'direct', bindIPv4: smtpBind } : metadata.installation.smtpTransport, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
+    const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, smtpSend: metadata.installation.smtpSend, registration: metadata.installation.registration, volumeDir, smtpTunnel: metadata.installation.smtpTunnel, smtpTransport: smtpBind ? { mode: 'direct', bindIPv4: smtpBind } : metadata.installation.smtpTransport, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
     await rm(join(state, 'setup-url.txt'), { force: true });
     if (installation.project === metadata.installation.project) throw new Error('Restore must use a distinct installation directory');
     await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);
@@ -163,9 +168,9 @@ async function main() {
     console.log('Upgrade started successfully with a verified encrypted backup retained. Check SMTP delivery before reopening access.'); return;
   }
   if (command === 'restore' && flag('--state') && flag('--input') && flag('--key-file')) {
-    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), smtpBind: flag('--smtp-bind'), renewLocalTls: args.includes('--renew-local-tls') });
+    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), smtpBind: flag('--smtp-bind'), renewLocalTls: args.includes('--renew-local-tls'), volumeDir: flag('--volume-dir') });
     console.log(`Restore integrity verified at ${result.origin}; services remain stopped. Start with docker compose -f STATE/compose.json up -d.`); return;
   }
-  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT] [--smtp-bind SERVER_IPV4]');
+  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT] [--smtp-bind SERVER_IPV4] [--volume-dir DIRECTORY]');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main().catch((error) => { console.error(error.message); process.exitCode = 1; });

@@ -8,7 +8,7 @@ import { resolveSmtpTransport } from '../server/smtp-transport.mjs';
 import { ensureOnion } from '../server/tor.mjs';
 import { webAccessPolicy } from '../../apps/server/src/web-access.mjs';
 
-export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel, smtpTransport, replaceOrigin = false, smtpSend, registration }) {
+export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel, smtpTransport, replaceOrigin = false, smtpSend, registration, volumeDir }) {
   domain = String(domain ?? '').trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(domain) || domain.includes('..')) throw new Error('Provide this installation’s domain with --domain');
   if (!Number.isInteger(port) || port < 1024 || port > 65513) throw new Error('Invalid application port');
@@ -25,6 +25,14 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   runtime ??= installedRuntime ?? 'node';
   if (!['node', 'wrangler'].includes(runtime)) throw new Error('Unsupported server runtime');
   if (installedRuntime && installedRuntime !== runtime) throw new Error('Runtime migration requires a verified data conversion; existing data retained');
+  // Stalwart's data may live in a chosen private folder (for example inside an
+  // encrypted vault) instead of Docker's own storage. Fixed at first install.
+  if (volumeDir !== undefined && previous && (previous.volumeDir ?? null) !== resolve(volumeDir)) throw new Error('Stalwart storage cannot move on an existing installation; restore into a new installation instead');
+  volumeDir = volumeDir === undefined ? previous?.volumeDir : resolve(volumeDir);
+  if (volumeDir !== undefined) {
+    if (volumeDir === directory || volumeDir.startsWith(directory + '/') || directory.startsWith(volumeDir + '/')) throw new Error('Keep Stalwart storage beside the state directory, not inside it: the application must not see Stalwart files');
+    for (const name of ['stalwart-config', 'stalwart-data']) await mkdir(join(volumeDir, name), { recursive: true, mode: 0o700 });
+  }
   webAccess ??= previous?.webAccess;
   // Self-registration stays closed unless an administrator opens it explicitly.
   registration ??= previous?.registration ?? 'closed';
@@ -120,7 +128,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
       stalwart: { image: versions.stalwart, network_mode: 'service:network', depends_on: ['network', 'app'], restart: 'unless-stopped', mem_limit: '768m', cpus: 1,
         volumes: ['stalwart-config:/etc/stalwart', 'stalwart-data:/var/lib/stalwart'] },
     },
-    volumes: { 'stalwart-config': {}, 'stalwart-data': {} },
+    volumes: Object.fromEntries(['stalwart-config', 'stalwart-data'].map((name) => [name, volumeDir ? { driver: 'local', driver_opts: { type: 'none', o: 'bind', device: join(volumeDir, name) } } : {}])),
   };
   if (smtpTunnel) {
     compose.services.network.sysctls = { 'net.ipv4.conf.all.rp_filter': '0', 'net.ipv4.conf.default.rp_filter': '0' };
@@ -151,7 +159,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     compose.volumes['web-socket'] = {};
   }
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, ...(smtpSend ? { smtpSend: true } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, ...(volumeDir ? { volumeDir } : {}), ...(smtpSend ? { smtpSend: true } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }

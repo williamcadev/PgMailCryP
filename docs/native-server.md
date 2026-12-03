@@ -193,6 +193,43 @@ clés étrangères et empreinte de leur historique. Un changement d’une migrat
 déjà appliquée arrête le démarrage. L’installateur refuse de changer le runtime
 d’un ancien pilote sans conversion explicite et vérifiée.
 
+### Stockage chiffré
+
+Par défaut, l'état et les données de Stalwart sont écrits en clair sur le disque
+du serveur ; le contenu des messages reste chiffré OpenPGP. `infra/server/vault.sh`
+place toute l'installation dans un fichier LUKS2 qui n'est **jamais ouvert au
+démarrage** :
+
+```sh
+ssh -t VOTRE_SERVEUR sudo PgMailCryP/infra/server/vault.sh create 20   # phrase de passe saisie deux fois
+node infra/server/install.mjs --domain VOTRE_DOMAINE --state /srv/pgmailcryp/state \
+  --volume-dir /srv/pgmailcryp/volumes --web-access tor ...
+node infra/server/maintenance.mjs keygen --output /srv/pgmailcryp/keys/recovery.key
+ssh -t VOTRE_SERVEUR sudo PgMailCryP/infra/server/vault.sh encrypt-swap   # une fois
+```
+
+`--volume-dir` met les données de Stalwart dans le coffre, à côté de l'état mais
+hors du dossier monté par l'application. Ce choix est fixé à la première
+installation.
+
+Après chaque redémarrage du serveur, les services restent arrêtés : le point de
+montage vide est immuable, donc Docker ne peut y créer aucun dossier et refuse de
+les lancer. Pour les démarrer :
+
+```sh
+ssh -t VOTRE_SERVEUR sudo PgMailCryP/infra/server/vault.sh unlock
+```
+
+`lock` arrête les services et referme le coffre ; `status` indique son état.
+Pendant la coupure, les serveurs expéditeurs réessaient pendant plusieurs jours.
+Garder une copie de la clé de récupération **hors du serveur** : sans elle, les
+sauvegardes chiffrées sont illisibles. Une phrase de passe perdue rend le coffre
+irrécupérable.
+
+Ce chiffrement protège un serveur éteint ou un disque volé. Il ne protège pas un
+serveur en marche dont un attaquant prend le contrôle : la protection des
+messages repose alors sur les clés OpenPGP gardées sur les appareils.
+
 ## Tunnel SMTP persistant
 
 L'installateur accepte `--smtp-tunnel-profile CHEMIN_PRIVE` pour un profil
