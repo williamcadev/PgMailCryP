@@ -3,10 +3,8 @@
 # touches bare names (doota, doota-mail-inbound, …) — those stay manually
 # managed. Stage "production" is retired (see alchemy.run.ts header).
 #
-# Fires ONLY on a push to main — which is also what a merged PR is. No PR
-# previews here; run a stage deploy locally for that (`pnpm infra:deploy`).
-# workflow_dispatch exists for the one-time adoption run (see below) and
-# manual re-deploys.
+# Legacy: runs only when started manually (workflow_dispatch). Run a stage
+# deploy locally for previews (`pnpm infra:deploy`).
 #
 # Required repository secrets:
 #   CLOUDFLARE_API_TOKEN   — scoped token. Account: Workers Scripts, D1,
@@ -21,9 +19,9 @@
 # only to override.
 name: Deploy
 
+# PgMailCryP installs on its own server, not Cloudflare: this legacy Doota
+# deploy no longer runs on push and stays available only as a manual run.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       adopt:
