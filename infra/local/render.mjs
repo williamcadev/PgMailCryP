@@ -163,7 +163,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) {
   const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, i, all) => { if (value.startsWith('--')) pairs.push([value.slice(2), all[i + 1]]); return pairs; }, []));
   if (!args.domain || !args.output) throw new Error('Usage: node infra/local/render.mjs --domain YOUR_DOMAIN --output STATE_DIRECTORY [--port 18787]');
   console.log(JSON.stringify(await renderLocalInstall({ domain: args.domain, output: args.output, port: Number(args.port ?? 18787), runtime: args.runtime, https: Object.hasOwn(args, 'https'), origin: args.origin, certFile: args['tls-cert'], keyFile: args['tls-key'], renewLocalTls: Object.hasOwn(args, 'renew-local-tls'), smtpTunnel: args['smtp-tunnel-profile'] ? JSON.parse(await readFile(args['smtp-tunnel-profile'], 'utf8')) : undefined, webAccess: Object.hasOwn(args, 'vpn-cidrs') ? { mode: 'vpn-only', cidrs: args['vpn-cidrs'].split(',').filter(Boolean) } : undefined })));

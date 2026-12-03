@@ -79,7 +79,7 @@ async function publicTxt(name) {
   return [answers.reduce((common, values) => common.filter((value) => values.includes(value)))];
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) {
   process.umask(0o077);
   const [command, ...args] = process.argv.slice(2);
   const flag = (name) => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };

@@ -42,7 +42,7 @@ export async function stageStalwartInternet({ url, credentialFile, profile, dkim
   return { status: 'staged-not-activated', domain: profile.domain, selector: profile.dkimSelector, publicKey, dnsPublished: false, internetRouteSelected: false };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) {
   const args = process.argv.slice(2), flag = (name) => args[args.indexOf(name) + 1];
   try {
     if (args[0] !== 'stage' || !['--url', '--credentials', '--profile', '--dkim-key'].every((name) => args.includes(name))) throw new Error('Usage: stalwart-internet.mjs stage --url URL --credentials PRIVATE_JSON --profile PRIVATE_JSON --dkim-key PRIVATE_KEY');

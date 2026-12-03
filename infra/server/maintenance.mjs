@@ -173,4 +173,4 @@ async function main() {
   }
   throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT] [--smtp-bind SERVER_IPV4] [--volume-dir DIRECTORY]');
 }
-if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) main().catch((error) => { console.error(error.message); process.exitCode = 1; });

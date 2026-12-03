@@ -130,7 +130,7 @@ export async function renewReceiptCertificate({ state, certFile, keyFile, verify
   } finally { await rm(lock, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs')).realpathSync(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) {
   process.umask(0o077);
   const args = process.argv.slice(2);
   const flag = (name) => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };

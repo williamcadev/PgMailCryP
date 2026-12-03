@@ -34,3 +34,12 @@ test('a TCP connection without an SMTP greeting is never reported as open', asyn
   try { assert.deepEqual(await readBanner({ host: '127.0.0.1', port: server.address().port, timeout: 150 }), { ok: false, reason: 'timeout' }); }
   finally { await new Promise((accept) => server.close(accept)); }
 });
+
+test('runs from stdin, the way the installer executes it inside the app container', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./smtp-probe.mjs', import.meta.url), 'utf8');
+  const result = spawnSync(process.execPath, ['--input-type=module', '-'], { input: `${source}\nconsole.log(typeof probeOutbound);`, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'function');
+});
