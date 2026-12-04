@@ -40,7 +40,7 @@
   async function unlock() {
     if (!deviceKey) return;
     busy = true; error = '';
-    try { pgpKeys.set(userId, mailboxId, await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: deviceKey.privateKeyArmored }), passphrase })); }
+    try { await pgpKeys.unlock(userId, mailboxId, deviceKey, passphrase); }
     catch { error = 'Phrase de passe incorrecte ou clé invalide.'; }
     finally { passphrase = ''; busy = false; }
   }

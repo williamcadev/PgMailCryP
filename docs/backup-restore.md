@@ -86,27 +86,76 @@ la clé de l’appareil, puis une livraison avec pièce jointe. Ne faire bascule
 aucun accès public avant ces vérifications. Le port HTTP et le port de gestion
 Stalwart restent locaux ; aucun DNS ni service Internet n’est modifié.
 
-## Mettre à jour avec une sauvegarde préalable
+## Mettre à jour : une seule commande, avec retour arrière
 
-Après récupération de la version de code souhaitée :
+Récupérer la nouvelle version du code dans un **nouveau** dossier (le dossier
+actuel reste intact), puis lancer, depuis ce nouveau dossier :
 
 ```sh
-node infra/server/maintenance.mjs upgrade \
-  --state /CHEMIN/ETAT \
-  --output /CHEMIN_SAUVEGARDES/avant-mise-a-jour.pgm \
-  --key-file /CHEMIN_PRIVE/recuperation.key
+node ~/pgmailcryp-source-NOUVELLE/infra/server/maintenance.mjs upgrade \
+  --state /srv/pgmailcryp/state \
+  --output /srv/pgmailcryp/backups/avant-mise-a-jour.pgm \
+  --key-file /srv/pgmailcryp/keys/recovery.key \
+  --link ~/pgmailcryp-current
 ```
 
-L’outil sauvegarde l’ancienne installation, construit l’image applicative,
-remplace l’application et le pont, puis attend la santé du serveur natif. Les
-volumes Stalwart et le dossier d’état restent attachés à l’installation. Pour
-une image déjà construite et validée localement, l’option `--image sha256:…`
-utilise cet identifiant immuable au lieu de reconstruire.
+Dans l’ordre, la commande :
 
-La santé HTTP ne prouve pas la livraison SMTP : contrôler ensuite le transport
-et un échange complet. En cas de problème, restaurer la sauvegarde dans un
-nouveau dossier. Il n’y a pas de retour automatique à un ancien schéma après
-migration.
+1. **Teste la nouvelle version sur une installation jetable**
+   (`infra/server/preflight.mjs`) : installation complète en
+   `preflight.pgmailcryp.test`, SMTP local seulement, sans Tor ni port public ;
+   santé des services, en-têtes de sécurité et empreinte du code de la page de
+   connexion ; puis migrations appliquées, sans réseau, à une **copie** cohérente
+   de la vraie base. Tout est supprimé ensuite, même en cas d’échec. Un échec ici
+   arrête tout : la production n’a pas été touchée.
+2. **Marque les images en service** `pgmailcryp-recovery:*-before-upgrade-DATE`.
+3. **Fait une sauvegarde chiffrée vérifiée** (`--output`).
+4. Arrête les services et **copie** bases, état du pont, stockage Stalwart et
+   fichiers de configuration dans `/srv/pgmailcryp/.upgrade-rollback-DATE`
+   (dans le coffre).
+5. **Installe** la nouvelle version avec l’installateur du nouveau dossier
+   (mêmes domaine, port et dossier d’état).
+6. Vérifie services, santé, ports et Tor avec `doctor`.
+7. **Change le lien** `--link` vers le nouveau dossier (les minuteries suivent),
+   puis ne garde que les 3 images de secours les plus récentes par service,
+   jamais une image dont une sauvegarde conservée a besoin, et limite le cache de
+   construction à 8 Go.
+
+**Si une étape 4 à 6 échoue**, la commande revient seule en arrière : elle remet
+les copies et les anciennes images, redémarre l’ancienne version, vérifie que tous ses services tournent et que
+l’application répond, sur deux contrôles de suite (un service qui redémarre en
+boucle ne passe pas), et l’écrit dans `STATE/upgrade.json` (`rolled-back`). Si ce retour
+lui-même échoue, le message donne les trois chemins de secours : copies,
+sauvegarde chiffrée et images `pgmailcryp-recovery`. `doctor` signale une mise à
+jour restée inachevée plus de deux heures.
+
+`--skip-preflight` saute l’étape 1 (déconseillé) ; `--keep N` change le nombre
+d’images gardées. Le préflight seul : `node NOUVEAU/infra/server/preflight.mjs
+--state /srv/pgmailcryp/state`.
+
+Les contrôles locaux ne prouvent pas la livraison Internet : après la mise à
+jour, lancer `doctor` (DNS, écouteur SMTP, certificats), puis envoyer et
+recevoir un vrai message.
+
+### Images nécessaires à une restauration
+
+Chaque sauvegarde est accompagnée de `NOM.pgm.images.json` (identifiants
+d’images seulement) : le nettoyage ne supprime jamais ces images. Si l’image
+exacte d’une sauvegarde manque (autre machine, nettoyage antérieur),
+`restore … --rebuild-missing-images` la reconstruit depuis le code source
+utilisé ; la base refuse toute migration inconnue, donc rien n’est mal lu.
+
+## Test de restauration
+
+```sh
+node infra/server/maintenance.mjs verify-backup --input /srv/pgmailcryp/backups/auto-….pgm --key-file /srv/pgmailcryp/keys/recovery.key
+```
+
+Ouvre l’archive dans un dossier temporaire du coffre, vérifie bases, objets et
+fichiers Stalwart dans un conteneur sans réseau, enregistre le résultat
+(`backups/.last-restore-test.json`) et efface la copie. La routine quotidienne
+le fait chaque semaine sur la sauvegarde la plus récente ; `doctor` et les
+alertes signalent un test en échec ou trop ancien.
 
 Ne lancer aucune installation ou modification manuelle de configuration pendant
 la maintenance. Un arrêt forcé du processus ou une panne peut laisser les

@@ -10,19 +10,28 @@
   import LockIcon from '@lucide/svelte/icons/lock';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
+  import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
+  import ListIcon from '@lucide/svelte/icons/list';
+  import PgpChat from './pgp-chat.svelte';
   import { pgpInbox, pgpDrafts, pgpSent, deletePgpDraft, retryPgpSend, mailboxPgpPublicKey } from '$lib/rpc/pgp.remote';
   import { bytesBase64, decryptPgpDraft, type PgpCompose } from '$lib/client/pgp-compose';
   import { decryptPgpMime, readPgpMime } from '$lib/client/pgp-inbox';
+  import { deliveryLabel } from '$lib/shared/delivery-label';
   import { loadDeviceKey, loadPgpContacts, localPgpDrafts, removeLocalPgpDraft, type LocalPgpDraft } from '$lib/client/pgp-local';
   import { pgpKeys, sendEncrypted, type PgpPrefill } from '$lib/client/pgp-session.svelte';
   import { compose } from '$lib/client/compose.svelte.js';
 
-  let { mailboxId, address, folder }: { mailboxId: string; address: string; folder: string } = $props();
+  let { mailboxId, address, folder, displayName = null }: { mailboxId: string; address: string; folder: string; displayName?: string | null } = $props();
   const userId = $derived(page.data.user?.id as string);
   const key = $derived(pgpKeys.get(userId, mailboxId));
   const keyHref = $derived(`/pgmailcryp?mailbox=${encodeURIComponent(mailboxId)}`);
   const kind = $derived(folder === 'drafts' ? 'drafts' : folder === 'sent' ? 'sent' : folder === 'inbox' ? 'inbox' : null);
-  const title = $derived(({ inbox: 'Réception', drafts: 'Brouillons', sent: 'Envois' } as Record<string, string>)[kind ?? ''] ?? 'Dossier');
+  // Conversations (bubbles, reply bar) by default; the classic list stays one tap away.
+  const VIEW_KEY = 'pgmailcryp:mail-view';
+  let view = $state<'chat' | 'list'>(typeof localStorage !== 'undefined' && localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'chat');
+  const chat = $derived(view === 'chat' && (kind === 'inbox' || kind === 'sent'));
+  function toggleView() { view = view === 'chat' ? 'list' : 'chat'; localStorage.setItem(VIEW_KEY, view); }
+  const title = $derived(chat ? 'Conversations' : ({ inbox: 'Réception', drafts: 'Brouillons', sent: 'Envois' } as Record<string, string>)[kind ?? ''] ?? 'Dossier');
 
   const inbox = $derived(pgpInbox(mailboxId));
   const drafts = $derived(pgpDrafts(mailboxId));
@@ -35,6 +44,7 @@
   let draftValues = $state<Record<string, PgpCompose>>({});
   let localDrafts = $state<LocalPgpDraft[]>([]);
   let selected = $state<string | null>(null);
+  let chatSelected = $state<string | null>(null);
   let passphrase = $state(''), busy = $state(false), error = $state('');
   const fail = (cause: unknown) => { const body = (cause as { body?: { message?: unknown } } | null)?.body; error = cause instanceof Error ? cause.message : typeof body?.message === 'string' ? body.message : 'Opération impossible.'; };
 
@@ -42,7 +52,8 @@
   async function fetchMessage(id: string, from: 'inbox' | 'sent'): Promise<Read> {
     const response = await fetch(from === 'inbox' ? `/api/pgp/${mailboxId}/${id}` : `/api/pgp/${mailboxId}/objects/sent/${id}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`Lecture impossible (${response.status}).`);
-    return from === 'inbox' ? decryptPgpMime(await response.text(), key!, options()) : readPgpMime(new Uint8Array(await response.arrayBuffer()), key!, options());
+    const keys = pgpKeys.all(userId, mailboxId);
+    return from === 'inbox' ? decryptPgpMime(await response.text(), keys, options()) : readPgpMime(new Uint8Array(await response.arrayBuffer()), keys, options());
   }
   async function fetchDraft(id: string): Promise<PgpCompose> {
     const local = localDrafts.find((item) => item.id === id && item.kind === 'draft');
@@ -54,13 +65,16 @@
   // Decrypt the visible list one item at a time once the key is open.
   $effect(() => {
     if (!key) { opened = {}; draftValues = {}; return; }
-    const ids = kind === 'inbox' ? (inbox.current ?? []).map((m) => m.id) : kind === 'sent' ? (sent.current ?? []).map((m) => m.id) : [];
+    const wanted: ['inbox' | 'sent', string][] = [
+      ...(kind === 'inbox' || chat ? (inbox.current ?? []).map((m) => ['inbox', m.id] as ['inbox', string]) : []),
+      ...(kind === 'sent' || chat ? (sent.current ?? []).map((m) => ['sent', m.id] as ['sent', string]) : []),
+    ];
     const draftIds = kind === 'drafts' ? [...new Set([...(drafts.current ?? []).map((d) => d.id), ...localDrafts.filter((d) => d.kind === 'draft').map((d) => d.id)])] : [];
-    const from = kind === 'sent' ? 'sent' : 'inbox';
     let cancelled = false;
     void (async () => {
       await Promise.resolve(); // reads below must not subscribe this effect
-      for (const id of ids) { if (cancelled) return; if (opened[id]) continue; try { opened[id] = await fetchMessage(id, from); } catch { /* shown as unreadable */ } }
+      // Newest first: the conversations a person sees first are readable first.
+      for (const [from, id] of wanted.reverse()) { if (cancelled) return; if (opened[`${from}:${id}`]) continue; try { opened[`${from}:${id}`] = await fetchMessage(id, from); } catch { /* shown as unreadable */ } }
       for (const id of draftIds) { if (cancelled) return; if (draftValues[id]) continue; try { draftValues[id] = await fetchDraft(id); } catch { /* shown as unreadable */ } }
     })();
     return () => { cancelled = true; };
@@ -76,7 +90,7 @@
     const device = loadDeviceKey(localStorage, userId, mailboxId);
     if (!device) { void goto(keyHref); return; }
     busy = true; error = '';
-    try { pgpKeys.set(userId, mailboxId, await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: device.privateKeyArmored }), passphrase })); }
+    try { await pgpKeys.unlock(userId, mailboxId, device, passphrase); }
     catch { error = 'Phrase de passe incorrecte ou clé invalide.'; }
     finally { passphrase = ''; busy = false; }
   }
@@ -128,27 +142,43 @@
     for (const d of localDrafts) { const known = rows.get(d.id); if (!known || d.updatedAt > known.updatedAt) rows.set(d.id, { id: d.id, revision: Math.max(d.revision, known?.revision ?? 0), updatedAt: d.updatedAt, pending: d.kind === 'pending' }); }
     return [...rows.values()].sort((a, b) => b.updatedAt - a.updatedAt);
   });
-  const current = $derived(selected ? opened[selected] : undefined);
+  const current = $derived(selected ? opened[`${kind === 'sent' ? 'sent' : 'inbox'}:${selected}`] : undefined);
   const currentSent = $derived(kind === 'sent' && selected ? sent.current?.find((s) => s.id === selected) : undefined);
 </script>
 
+{#snippet header()}
+  <div class="flex h-14 items-center gap-2 border-b px-4">
+    <div class="min-w-0 flex-1">
+      <h2 class="font-heading flex items-center gap-1.5 text-[15px] leading-tight font-semibold tracking-tight">{title}{#if !key}<LockIcon class="text-muted-foreground size-3.5" />{/if}</h2>
+      <span class="text-muted-foreground mt-1 block truncate font-mono text-[11px] leading-none">{address} · OpenPGP</span>
+    </div>
+    {#if kind === 'inbox' || kind === 'sent'}
+      <button type="button" title={chat ? 'Vue liste' : 'Vue conversations'} aria-label={chat ? 'Vue liste' : 'Vue conversations'} class="text-muted-foreground hover:text-foreground hover:bg-muted grid size-8 place-items-center rounded-lg" onclick={toggleView}>{#if chat}<ListIcon class="size-4" />{:else}<MessagesSquareIcon class="size-4" />{/if}</button>
+    {/if}
+    <button type="button" title="Actualiser" class="text-muted-foreground hover:text-foreground hover:bg-muted grid size-8 place-items-center rounded-lg" onclick={refresh}><RefreshCwIcon class="size-4" /></button>
+  </div>
+  {#if !key}
+    <form class="grid gap-2 border-b p-3 text-sm" onsubmit={(event) => { event.preventDefault(); void unlock(); }}>
+      <p>Boîte verrouillée. Déverrouille ta clé pour lire et écrire sur cet appareil.</p>
+      <div class="flex gap-2"><input class="min-w-0 flex-1 rounded-md border bg-background p-2" type="password" placeholder="Phrase de passe" aria-label="Phrase de passe" bind:value={passphrase} autocomplete="off" /><Button type="submit" disabled={busy || !passphrase}>Déverrouiller</Button></div>
+      <a class="text-xs underline" href={keyHref}>Clé de l’appareil</a>
+    </form>
+  {/if}
+  {#if error}<p role="alert" class="border-b p-3 text-sm text-destructive">{error}</p>{/if}
+{/snippet}
+
+{#if chat}
+<div class="@container flex h-full min-h-0 flex-col overflow-hidden" data-pgp-mailbox>
+  <!-- On a narrow screen an open conversation takes the whole height. -->
+  <div class="shrink-0 {chatSelected ? '@4xl:block hidden' : ''}">{@render header()}</div>
+  <div class="min-h-0 flex-1">
+    <PgpChat {mailboxId} {address} {displayName} {key} inbox={inbox.current ?? []} sent={sent.current ?? []} {opened} onRefresh={refresh} bind:selected={chatSelected} />
+  </div>
+</div>
+{:else}
 <div class="@container flex h-full min-h-0 overflow-hidden" data-pgp-mailbox>
   <div class="@4xl:w-[360px] @4xl:shrink-0 relative flex min-h-0 w-full flex-col border-r {selected ? '@4xl:flex hidden' : 'flex'}">
-    <div class="flex h-14 items-center gap-2 border-b px-4">
-      <div class="min-w-0 flex-1">
-        <h2 class="font-heading flex items-center gap-1.5 text-[15px] leading-tight font-semibold tracking-tight">{title}{#if !key}<LockIcon class="text-muted-foreground size-3.5" />{/if}</h2>
-        <span class="text-muted-foreground mt-1 block truncate font-mono text-[11px] leading-none">{address} · OpenPGP</span>
-      </div>
-      <button type="button" title="Actualiser" class="text-muted-foreground hover:text-foreground hover:bg-muted grid size-8 place-items-center rounded-lg" onclick={refresh}><RefreshCwIcon class="size-4" /></button>
-    </div>
-    {#if !key}
-      <form class="grid gap-2 border-b p-3 text-sm" onsubmit={(event) => { event.preventDefault(); void unlock(); }}>
-        <p>Boîte verrouillée. Déverrouille ta clé pour lire et écrire sur cet appareil.</p>
-        <div class="flex gap-2"><input class="min-w-0 flex-1 rounded-md border bg-background p-2" type="password" placeholder="Phrase de passe" aria-label="Phrase de passe" bind:value={passphrase} autocomplete="off" /><Button type="submit" disabled={busy || !passphrase}>Déverrouiller</Button></div>
-        <a class="text-xs underline" href={keyHref}>Clé de l’appareil</a>
-      </form>
-    {/if}
-    {#if error}<p role="alert" class="border-b p-3 text-sm text-destructive">{error}</p>{/if}
+    {@render header()}
     <div class="min-h-0 flex-1 overflow-y-auto">
       {#if !kind}
         <p class="text-muted-foreground p-4 text-sm">Ce dossier n’existe pas encore pour une boîte chiffrée. Utilise Réception, Brouillons ou Envois.</p>
@@ -167,7 +197,7 @@
         {:else}<p class="text-muted-foreground p-4 text-sm">Aucun brouillon.</p>{/each}
       {:else}
         {#each (kind === 'inbox' ? inbox.current : sent.current) ?? [] as item (item.id)}
-          {@const info = summary(opened[item.id], kind === 'sent')}
+          {@const info = summary(opened[`${kind === 'sent' ? 'sent' : 'inbox'}:${item.id}`], kind === 'sent')}
           {@const date = 'receivedAt' in item ? item.receivedAt : item.createdAt}
           <button type="button" class="hover:bg-muted/50 block w-full border-b px-4 py-3 text-left {selected === item.id ? 'bg-muted' : ''}" onclick={() => (selected = item.id)}>
             <div class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate text-sm font-medium">{info.who || info.subject}</span><span class="text-faint shrink-0 text-[11px]">{when(date)}</span></div>
@@ -192,7 +222,7 @@
         {:else}
           <p>{kind === 'sent' ? 'À' : 'De'} : {kind === 'sent' ? (current.email.to ?? []).map((t) => t.address).join(', ') : current.email.from?.name ? `${current.email.from.name} <${current.email.from.address}>` : current.email.from?.address ?? '(inconnu)'}</p>
           <p class="text-muted-foreground text-xs">{current.encryptedLayers ? 'Chiffré par l’expéditeur.' : 'Courriel ordinaire : le serveur l’a vu avant le chiffrement de stockage.'} {current.signatureStatus === 'verified' ? `Signature vérifiée avec la clé comparée (${current.signerFingerprint}).` : current.signatureStatus === 'invalid' ? 'Signature INVALIDE : ne fais pas confiance à ce contenu.' : current.signatureStatus === 'unverified' ? 'Signature présente, identité non vérifiée.' : 'Sans signature.'}</p>
-          {#if currentSent}<ul class="grid gap-1 text-xs">{#each currentSent.recipients as r (r.address)}<li>{r.address} : {r.status}{r.errorCode ? ` · ${r.errorCode}` : ''}</li>{/each}</ul>
+          {#if currentSent}<ul class="grid gap-1 text-xs">{#each currentSent.recipients as r (r.address)}<li class:text-destructive={r.status === 'failed'}>{r.address} : {deliveryLabel(r)}</li>{/each}</ul>
             {#if currentSent.recipients.some((r) => r.status === 'failed')}<Button variant="outline" disabled={busy} onclick={() => retry(currentSent.id)}>Réessayer les destinataires en échec</Button>{/if}{/if}
           <pre class="whitespace-pre-wrap break-words border-t pt-3 font-sans">{current.email.text || current.email.html || '(sans texte)'}</pre>
           {#if !current.email.text && current.email.html}<p class="text-muted-foreground text-xs">Source HTML affichée comme texte. Aucune image distante chargée.</p>{/if}
@@ -212,3 +242,4 @@
     {/if}
   </div>
 </div>
+{/if}

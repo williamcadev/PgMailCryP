@@ -236,30 +236,126 @@ messages repose alors sur les clés OpenPGP gardées sur les appareils.
 
 ### Entretien quotidien
 
-`infra/server/routine.sh` renouvelle le certificat SMTP et fait une sauvegarde
-chiffrée chaque nuit. Il ne fait rien tant que le coffre est fermé. Pour
-l'installer, donner un lien stable vers le dossier source, qu'on déplace à
-chaque mise à jour :
+`infra/server/routine.sh` renouvelle les certificats, fait une sauvegarde
+chiffrée chaque nuit, en teste une par semaine en l’ouvrant et vérifie chaque
+semaine les nouvelles versions de Stalwart, Node et Tor. Il ne fait rien tant
+que le coffre est fermé. Pour l'installer, donner un lien stable vers le dossier
+source, **hors du coffre**, que la mise à jour déplace :
 
 ```sh
 ln -sfn ~/pgmailcryp-source-VERSION ~/pgmailcryp-current
-cd ~/pgmailcryp-current && sudo infra/server/routine.sh install ~/pgmailcryp-current
+cd ~/pgmailcryp-current && sudo infra/server/routine.sh alert-setup https://ntfy.sh/UN-SUJET-LONG-ET-ALEATOIRE
+sudo infra/server/routine.sh install ~/pgmailcryp-current
 infra/server/routine.sh status
 ```
 
 - **Sauvegarde :** `MOUNT/backups/auto-*.pgm`, chiffrée avec la clé de
   récupération ; les 7 plus récentes sont gardées (`PGMAILCRYP_BACKUP_KEEP`).
   Les services s'arrêtent environ une minute pendant la copie.
-- **Copie hors du serveur (facultatif) :** `MOUNT/keys/offsite-target`
-  (`utilisateur@hôte:dossier`), une clé `offsite_ed25519` réservée à cet usage et
-  `offsite_known_hosts`. L'archive part déjà chiffrée ; la clé de récupération ne
-  quitte jamais le coffre.
+- **Copie hors du serveur :** `infra/server/routine.sh offsite-setup
+  utilisateur@hôte:dossier` (en SSH interactif) crée une clé réservée, fait
+  confirmer l’empreinte SSH de la machine distante, affiche la ligne
+  `authorized_keys` à y ajouter (`restrict`, compte dédié conseillé) et teste une
+  copie. L'archive part déjà chiffrée ; la clé de récupération ne quitte jamais
+  le coffre : en garder aussi une copie hors ligne.
+- **Test de restauration :** chaque semaine (`maintenance.mjs verify-backup`).
 - **Certificat :** sans jeton, la routine signale seulement l'expiration à moins
   de 30 jours. Avec `MOUNT/keys/cloudflare-acme.token` (chmod 600), un jeton
   Cloudflare limité à *Zone → DNS → Modifier* sur la seule zone du courriel,
   `certbot renew` publie lui-même l'enregistrement `_acme-challenge`, le retire
   après validation, puis installe la nouvelle paire dans Stalwart
-  (`smtp-receive.mjs renew-certificate`).
+  (`smtp-receive.mjs renew-certificate`) et, s’il est activé, dans l’annuaire de
+  clés (`wkd.mjs renew-certificate`).
+
+### Diagnostic et alertes
+
+```sh
+node ~/pgmailcryp-current/infra/server/doctor.mjs          # --json, --offline
+```
+
+`doctor` vérifie le coffre, chaque service, la santé de l’application, les
+ports publiés (aucun port web en mode Tor), le DNS (MX, A, PTR, SPF, DMARC,
+DKIM), l’écouteur SMTP public derrière le tunnel, les certificats, Tor et ses
+clients autorisés, l’âge des sauvegardes, la copie hors site, le test de
+restauration, l’espace disque, les minuteries, l’annuaire de clés et les mises
+à jour disponibles. Il ne modifie rien. Depuis une connexion où le port 25
+sortant est bloqué, la réception Internet ne peut pas être testée de
+l’extérieur : `doctor` vérifie l’écouteur à l’adresse du tunnel et le tunnel
+lui-même ; un vrai message reste la preuve finale.
+
+Le moniteur (`pgmailcryp-monitor.timer`, toutes les 15 minutes, lancé depuis le
+lien source hors du coffre) envoie une alerte au format ntfy à l’adresse donnée
+à `alert-setup` quand un contrôle passe en échec ou en avertissement, quand il
+se rétablit, et rappelle chaque jour un problème qui dure : coffre resté fermé
+après un redémarrage, certificat non renouvelé (moins de 21 jours), disque
+rempli à 85 %, sauvegarde de plus de 30 heures, copie hors site ou test de
+restauration arrêtés, service ou minuterie en échec, mise à jour disponible.
+Les messages ne contiennent que le nom du contrôle et une raison courte, jamais
+de contenu, d’adresse ni de secret. Un second argument facultatif
+(`alert-setup URL URL_PULSATION`) appelle à chaque passage un service de
+surveillance externe (par exemple healthchecks.io) : son silence signale un
+serveur éteint ou une minuterie arrêtée, ce qu’aucune alerte locale ne peut
+faire.
+
+### Mises à jour de Stalwart, Node et Tor
+
+`node infra/server/versions-check.mjs --state STATE` compare les versions
+fixées (`infra/local/versions.json`, paquet `tor` de l’image) aux versions
+publiées (GitHub de Stalwart, index nodejs.org, archive Debian pour Tor), sans
+rien envoyer sur l’installation, et signale les correctifs de sécurité. Mettre
+à jour = changer l’épinglage dans une nouvelle version du code, puis
+`maintenance.mjs upgrade` (qui passe d’abord le préflight).
+
+### Annuaire de clés (WKD) et Autocrypt
+
+Chaque message envoyé porte un en-tête `Autocrypt` avec la clé publique de
+l’expéditeur (jamais une clé révoquée) : les logiciels OpenPGP des
+correspondants l’apprennent en recevant le message. Pour qu’on trouve aussi la
+clé **avant** tout échange, l’annuaire WKD (méthode avancée,
+`https://openpgpkey.DOMAINE`) publie la clé de chaque boîte personnelle, et les
+clés révoquées comme révoquées. C’est un écouteur séparé, en lecture seule,
+qui ne sert que des fichiers de clés publiques : ni le webmail, ni une route
+de l’application, ni un mandataire. Il exige une adresse publique (transport
+direct ou VPS) :
+
+```sh
+node infra/server/wkd.mjs enable --state STATE --cert FULLCHAIN --key CLE   # certificat couvrant openpgpkey.DOMAINE (un *.DOMAINE convient)
+node infra/local/install.mjs --domain DOMAINE --port PORT --state STATE   # ajoute l’écouteur
+node infra/server/wkd.mjs check --domain DOMAINE
+```
+
+Puis publier `openpgpkey.DOMAINE A IP_PUBLIQUE` (DNS seulement). En mode VPS,
+ajouter `"wkd": true` à `/etc/pgmailcryp/smtp-tunnel.json` sur le VPS et
+redémarrer `pgmailcryp-smtp-edge` : le VPS transmet alors aussi le port 443,
+uniquement vers l’annuaire. `wkd.mjs disable` le retire.
+
+### Empreinte du code du webmail
+
+Le code qui ouvre les clés vient du serveur. Chaque construction publie la liste
+SHA-256 des fichiers servis au navigateur dans `/pgmailcryp-client.json`, et une
+politique CSP stricte n’autorise que ces scripts (aucun script externe ni
+`eval`, WebAssembly seulement pour Argon2). La page de connexion et
+*Sécurité* affichent l’empreinte, vérifient que chaque script chargé figure
+dans la liste et préviennent quand l’empreinte change sur cet appareil.
+La construction est reproductible : le nom de version vient d’un SHA-256 des
+sources (pas de l’heure), donc la même source donne la même empreinte. Pour
+vérifier indépendamment, sur une autre machine avec Docker, reconstruire la
+même version avec le même Dockerfile et comparer :
+
+```sh
+docker build -f infra/server/Dockerfile -t pgmailcryp-verif .
+docker run --rm --entrypoint cat pgmailcryp-verif apps/web/build-node/client/pgmailcryp-client.json > local.json
+torsocks curl -o distant.json http://ADRESSE.onion/pgmailcryp-client.json
+node -e 'const [a,b]=process.argv.slice(1).map(f=>require(require("path").resolve(f)).digest);console.log(a===b?"identique":"DIFFÉRENT",a,b)' local.json distant.json
+```
+
+Avec une construction locale (`apps/web/build-node/client`),
+`node apps/web/scripts/client-manifest.mjs compare apps/web/build-node/client distant.json`
+liste les fichiers qui diffèrent.
+
+Limite assumée : un serveur malveillant peut aussi mentir sur la liste. Seule la
+comparaison avec une construction indépendante, depuis le code publié, a valeur
+de preuve, tant qu’aucun client vérifiable séparément n’existe.
 
 ## Tunnel SMTP persistant
 

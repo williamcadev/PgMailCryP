@@ -10,6 +10,10 @@ import { MAX_PGP_CIPHERTEXT_CHARS, validatePgpCiphertext } from '@doota/mail-cor
 import { enqueuePgpSend } from '@doota/mail-core/pgp-outbound';
 import { requirePersonalPgpMailbox } from '$lib/server/pgp';
 import { blockedRecipients, internalOnly } from '@doota/mail-core/send-scope';
+import { applyKeyChange, keyChangeChallenge, keyHistory } from '$lib/server/pgp-keys';
+import { hasFreshStepUp, STEP_UP_REQUIRED } from '$lib/server/auth/pgp-sign-in';
+
+function MailboxIdSchema() { return z.string().min(1); }
 
 async function requireMailboxAccess(mailboxId: string, send = false) {
 	const { locals } = getRequestEvent();
@@ -34,9 +38,39 @@ export const mailboxPgpPublicKey = query(z.string().min(1), async (mailboxId) =>
 	const db = await requireMailboxAccess(mailboxId);
 	const row = await db.query.mailboxPgpKey.findFirst({
 		where: eq(mail.mailboxPgpKey.mailboxId, mailboxId),
-		columns: { publicKeyArmored: true, fingerprint: true, updatedAt: true },
+		columns: { publicKeyArmored: true, fingerprint: true, updatedAt: true, revokedAt: true },
 	});
 	return row ?? null;
+});
+
+/** Keys this mailbox published before: fingerprints and dates only. */
+export const mailboxPgpKeyHistory = query(z.string().min(1), async (mailboxId) => keyHistory(await requireMailboxAccess(mailboxId), mailboxId));
+
+/** Changing the published key needs a fresh confirmation with the key. */
+async function requireKeyOwner(mailboxId: string) {
+	const { locals, request } = getRequestEvent();
+	const db = await requireMailboxAccess(mailboxId, true);
+	if (!locals.session || !await hasFreshStepUp(db, locals.session.id)) error(403, { message: 'Confirme avec ta clé OpenPGP pour faire ce changement.', code: STEP_UP_REQUIRED });
+	const box = await db.query.mailbox.findFirst({ where: eq(mail.mailbox.id, mailboxId), columns: { address: true } });
+	const origin = request.headers.get('origin');
+	if (!box || !origin) error(400, 'Requête incomplète.');
+	return { db, userId: locals.user!.id, address: box.address.toLowerCase(), origin };
+}
+
+export const pgpKeyChangeChallenge = command(MailboxIdSchema(), async (mailboxId) => {
+	const { userId } = await requireKeyOwner(mailboxId);
+	return keyChangeChallenge(userId, mailboxId);
+});
+
+export const changeMailboxPgpKey = command(z.object({
+	mailboxId: z.string().min(1), kind: z.enum(['rotate', 'replace']),
+	publicKeyArmored: z.string().min(1).max(100_000), revokedKeyArmored: z.string().max(100_000).optional(),
+	currentSignature: z.string().min(1).max(10_000), newSignature: z.string().max(10_000).optional(),
+}), async (input) => {
+	const { db, userId, address, origin } = await requireKeyOwner(input.mailboxId);
+	const result = await applyKeyChange(db, { ...input, userId, address, origin });
+	await mailboxPgpPublicKey(input.mailboxId).refresh();
+	return result;
 });
 
 export const publishMailboxPgpKey = command(
@@ -48,7 +82,8 @@ export const publishMailboxPgpKey = command(
 		catch { error(400, 'A single valid public encryption key is required'); }
 		const fingerprint = key.getFingerprint().toUpperCase();
 		// First publication is atomic. A concurrent different publication cannot
-		// replace this key. Rotation/revocation needs a separate recovery design.
+		// replace this key: changes go through changeMailboxPgpKey (signed by the
+		// current key, after a fresh confirmation).
 		await db.insert(mail.mailboxPgpKey).values({ mailboxId, publicKeyArmored: key.armor(), fingerprint }).onConflictDoNothing();
 		const stored = await db.query.mailboxPgpKey.findFirst({ where: eq(mail.mailboxPgpKey.mailboxId, mailboxId) });
 		if (stored?.fingerprint !== fingerprint) error(409, 'Key replacement is not supported; retain the original private key');
@@ -69,7 +104,7 @@ export const pgpInbox = query(z.string().min(1), async (mailboxId) => {
 });
 
 
-const MailboxId = z.string().min(1);
+const MailboxId = MailboxIdSchema();
 const Armor = z.string().min(1).max(MAX_PGP_CIPHERTEXT_CHARS);
 const ObjectId = z.uuid();
 
@@ -81,10 +116,12 @@ export const lookupPgpRecipient = query(z.email(), async (address) => {
 	if (!recipient) return null;
 	const box = await locals.db.query.mailbox.findFirst({ where: eq(mail.mailbox.id, recipient.mailboxId) });
 	if (!box?.isPersonal || box.isService) return null;
-	return await locals.db.query.mailboxPgpKey.findFirst({
+	const key = await locals.db.query.mailboxPgpKey.findFirst({
 		where: eq(mail.mailboxPgpKey.mailboxId, recipient.mailboxId),
-		columns: { publicKeyArmored: true, fingerprint: true },
-	}) ?? null;
+		columns: { publicKeyArmored: true, fingerprint: true, revokedAt: true },
+	});
+	// A revoked key must never be offered for encryption.
+	return key && !key.revokedAt ? { publicKeyArmored: key.publicKeyArmored, fingerprint: key.fingerprint } : null;
 });
 
 function pgpStorage() {
@@ -150,7 +187,7 @@ export const sendPgpMessage = command(z.object({
 export const pgpSent = query(MailboxId, async (mailboxId) => {
 	const db = await requireMailboxAccess(mailboxId);
 	const rows = await db.query.pgpOutboxMessage.findMany({ where: eq(mail.pgpOutboxMessage.mailboxId, mailboxId), columns: { id: true, createdAt: true }, orderBy: desc(mail.pgpOutboxMessage.createdAt), limit: 50 });
-	return Promise.all(rows.map(async (row) => ({ ...row, recipients: await db.query.pgpOutboxRecipient.findMany({ where: eq(mail.pgpOutboxRecipient.submissionId, row.id), columns: { address: true, status: true, errorCode: true, attempts: true } }) })));
+	return Promise.all(rows.map(async (row) => ({ ...row, recipients: await db.query.pgpOutboxRecipient.findMany({ where: eq(mail.pgpOutboxRecipient.submissionId, row.id), columns: { address: true, status: true, errorCode: true, remoteStatus: true, attempts: true } }) })));
 });
 
 export const retryPgpSend = command(z.object({ mailboxId: MailboxId, id: ObjectId, confirmPossibleDuplicate: z.boolean().default(false) }), async (input) => {

@@ -35,6 +35,12 @@ import { pgpSignIn } from "./auth/pgp-sign-in.js";
 /** Bundled PgMailCryP: the OpenPGP key replaces the password. Set by the
  * native server before the application loads. */
 const BUNDLED = typeof process !== "undefined" && !!process.env?.PGMAILCRYP_INSTALL_MODE;
+/** Behind Tor every visitor shares one socket address, so an address-based
+ * limit is one bucket for the whole server: keep it as a generous global
+ * ceiling and let the per-account limits (auth/account-limits.ts and the
+ * two-factor lockout) do the real work. */
+const SHARED_ADDRESS = typeof process !== "undefined" && process.env?.PGMAILCRYP_WEB_ACCESS === "tor-only";
+const perAddress = (window: number, max: number, sharedMax: number) => ({ window, max: SHARED_ADDRESS ? sharedMax : max });
 
 // Instance roles (admin plugin). Separate from org membership roles
 // (owner/admin/member), which the organization plugin manages per-membership.
@@ -265,7 +271,10 @@ function buildAuth(db?: DrizzleD1Database<typeof schema>, kv?: KVNamespace) {
         // (2FA also has better-auth's own failed-attempt lockout on top.)
         "/request-password-reset": { window: 60, max: 3 },
         "/sign-in/email": { window: 60, max: 5 },
-        "/two-factor/*": { window: 60, max: 5 },
+        "/two-factor/*": perAddress(60, 5, 60),
+        "/sign-in/pgp": perAddress(60, 10, 120),
+        "/sign-in/pgp/challenge": perAddress(60, 20, 240),
+        "/pgp/step-up/*": perAddress(60, 10, 120),
       },
     },
     session: {

@@ -192,6 +192,8 @@ if (tor) {
     throw new Error(`${error.message}${error.unprotected ? '; Tor was stopped' : '; Tor keeps trying, rerun the installer to check again'}`);
   }
 }
+// Public-key directory: started only once its certificate is in place.
+if (installation.wkd) await docker(['up', '-d', 'wkd']);
 if (flags.includes('--test-accounts')) await docker(['exec', '-T', 'app', 'node', 'infra/local/seed-test.mjs']);
 console.log(`Local services ready at ${installation.origin}. Private setup token: ${state}/secrets.json (SETUP_TOKEN).`);
 const setupToken = JSON.parse(await readFile(join(state, 'secrets.json'), 'utf8')).SETUP_TOKEN;
@@ -204,11 +206,11 @@ Adresse vérifiée par Tor, et refusée sans la clé d'accès. Ouvre-la avec Tor
 Garde cette clé secrète. Aucun DNS ni port web n'est nécessaire.`);
 }
 if (edge) {
-  const folder = await writeVpsBundle(state, edge, { sshPort });
+  const folder = await writeVpsBundle(state, installation.wkd ? { ...edge, wkd: true } : edge, { sshPort });
   console.log(`\nTransport VPS : fichiers prêts dans ${folder} (clés publiques uniquement).
 Copie ce dossier sur le VPS dédié, puis exécute-y : sudo sh install.sh
 Le pare-feu du VPS gardera SSH ouvert sur le port ${sshPort}. Si ton port SSH est différent, relance avec --vps-ssh-port.
-Configure le PTR de ${edge.publicIPv4} chez l'hébergeur. Aucun port n'est à ouvrir sur la box.`);
+Configure le PTR de ${edge.publicIPv4} chez l'hébergeur. Aucun port n'est à ouvrir sur la box.${installation.wkd ? `\nAnnuaire de clés : publie ${installation.wkd.host} A ${edge.publicIPv4} (DNS seulement) ; le VPS transmet aussi le port 443, et uniquement vers l'annuaire.` : ''}`);
 } else if (network.smtpTransport.mode === 'direct') {
   console.log(`\nTransport direct : redirige TCP 25 de la box (et de chaque routeur) vers ${network.smtpTransport.bindIPv4}. Réserve cette adresse dans le DHCP.
 L'ouverture ENTRANTE n'est pas encore prouvée. Teste-la depuis un autre réseau : voir docs/internet-smtp.md.

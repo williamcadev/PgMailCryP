@@ -105,8 +105,13 @@ export async function orgTwoFactorGate(
 }
 
 const HOME_BY_ROLE: Record<string, string> = { superadmin: "/admin" };
-/** Members land in /app, which shows an OpenPGP mailbox like any other. */
+/**
+ * Everyone lands in /app, the OpenPGP inbox. On a bundled installation the
+ * administrator has a mailbox too and opens the admin dashboard from the
+ * account menu; only legacy installations start a superadmin in /admin.
+ */
 export function onboardingHome(role?: string | null, bundled = false): string {
+  if (bundled) return "/app";
   return HOME_BY_ROLE[role ?? ""] ?? "/app";
 }
 

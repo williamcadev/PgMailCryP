@@ -4,6 +4,7 @@
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import { invalidateAll } from '$app/navigation';
 	import { authClient } from '$lib/client/auth-client';
+	import { withStepUp } from '$lib/client/step-up.svelte';
 	import { deviceLabel } from '$lib/utils/device-label';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -36,7 +37,7 @@
 	async function addPasskey() {
 		passkeyLoading = true;
 		try {
-			const res = await authClient.passkey.addPasskey({ name: passkeyName || undefined });
+			const res = await withStepUp(() => authClient.passkey.addPasskey({ name: passkeyName || undefined }));
 			if (res?.error) {
 				// Surface the discriminating code — iOS PWA failures land here as a
 				// bare WebAuthn error (NotAllowedError = activation/cancel, SecurityError
@@ -62,7 +63,7 @@
 
 	async function removePasskey(passkey: { id: string; name: string | null }) {
 		deletingId = passkey.id;
-		const { error } = await authClient.passkey.deletePasskey({ id: passkey.id });
+		const { error } = await withStepUp(() => authClient.passkey.deletePasskey({ id: passkey.id }));
 		deletingId = null;
 		if (error) {
 			toast.error(error.message ?? 'Could not delete passkey.');

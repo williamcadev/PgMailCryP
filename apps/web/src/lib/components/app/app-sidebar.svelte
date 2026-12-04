@@ -18,7 +18,6 @@
 	import ArchiveIcon from '@lucide/svelte/icons/archive';
 	import ShieldAlertIcon from '@lucide/svelte/icons/shield-alert';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
-	import ShieldIcon from '@lucide/svelte/icons/shield';
 	import BellIcon from '@lucide/svelte/icons/bell';
 	import DownloadIcon from '@lucide/svelte/icons/download';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -36,10 +35,7 @@
 	import { myFolders, createFolder, updateFolder, deleteFolder } from '$lib/rpc/label.remote';
 	import { myMailboxes } from '$lib/rpc/mailbox.remote';
 	import { pgpKeys } from '$lib/client/pgp-session.svelte';
-	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import ContactRoundIcon from '@lucide/svelte/icons/contact-round';
-	import LockIcon from '@lucide/svelte/icons/lock';
-	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
 	import { goto } from '$app/navigation';
 	import { unread } from '$lib/client/unread.svelte.js';
 	import { fly } from 'svelte/transition';
@@ -352,17 +348,6 @@
 								{/snippet}
 							</Sidebar.MenuButton>
 						</Sidebar.MenuItem>
-						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={page.url.pathname.startsWith('/pgmailcryp')} tooltipContent="Clé de l’appareil">
-								{#snippet child({ props })}
-									<a href={keyHref} {...mergeProps(props, { onclick: closeMobile })}>
-										<KeyRoundIcon class="size-4" />
-										<span>Clé de l’appareil</span>
-										{#if keyOpen}<LockOpenIcon class="text-brand ml-auto size-3.5" aria-label="Déverrouillée" />{:else}<LockIcon class="text-muted-foreground ml-auto size-3.5" aria-label="Verrouillée" />{/if}
-									</a>
-								{/snippet}
-							</Sidebar.MenuButton>
-						</Sidebar.MenuItem>
 					</Sidebar.Menu>
 				</Sidebar.GroupContent>
 			</Sidebar.Group>
@@ -581,21 +566,11 @@
 						{/snippet}
 					</Sidebar.MenuButton>
 				</Sidebar.MenuItem>
-				<Sidebar.MenuItem>
-					<Sidebar.MenuButton tooltipContent="Admin dashboard">
-						{#snippet child({ props })}
-							<a href={resolve('/admin')} {...mergeProps(props, { onclick: closeMobile })}>
-								<ShieldIcon class="size-4" />
-								<span>Admin dashboard</span>
-							</a>
-						{/snippet}
-					</Sidebar.MenuButton>
-				</Sidebar.MenuItem>
 			{/if}
 		</Sidebar.Menu>
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>
-				<UserChip userId={user.id} name={user.name} email={user.email} role={user.role} image={user.image} />
+				<UserChip userId={user.id} name={user.name} email={user.email} role={user.role} image={user.image} keyHref={personalBox ? keyHref : null} {keyOpen} adminHref={user.role === 'admin' || user.role === 'superadmin' ? resolve('/admin') : null} />
 			</Sidebar.MenuItem>
 		</Sidebar.Menu>
 	</Sidebar.Footer>

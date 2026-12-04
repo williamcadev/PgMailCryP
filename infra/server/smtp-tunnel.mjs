@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 import { webAccessPolicy } from '../../apps/server/src/web-access.mjs';
 
 const device = 'pgsmtp0', table = 51825;
+/** Public-key directory listener inside the origin namespace. */
+export const WKD_PORT = 4443;
 function privateIPv4(value) {
   if (isIP(value) !== 4) throw new Error('SMTP tunnel requires private IPv4 peer addresses');
   webAccessPolicy({ mode: 'vpn-only', cidrs: [`${value}/32`] }, true);
@@ -24,16 +26,22 @@ export function validateSmtpTunnel(input) {
   if (typeof input.peerPublicKey !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(input.peerPublicKey) || Buffer.from(input.peerPublicKey, 'base64').toString('base64') !== input.peerPublicKey || Buffer.from(input.peerPublicKey, 'base64').equals(Buffer.alloc(32))) throw new Error('Invalid WireGuard peer public key');
   if (input.role === 'edge' && (typeof input.publicInterface !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$/.test(input.publicInterface) || ['lo', device].includes(input.publicInterface))) throw new Error('Invalid edge public interface');
   if ('privateKey' in input || 'privateKeyFile' in input || 'webAccess' in input) throw new Error('Keep tunnel private keys separate; SMTP does not expose webmail');
-  return { version: 1, role: input.role, edgeAddress, originAddress, publicIPv4: input.publicIPv4, port: input.port, peerPublicKey: input.peerPublicKey, ...(input.role === 'edge' ? { publicInterface: input.publicInterface } : {}) };
+  if (input.wkd !== undefined && typeof input.wkd !== 'boolean') throw new Error('Invalid WKD flag');
+  // wkd: also forward TCP 443 to the origin's public-key directory listener
+  // (port 4443, static public keys only). Never the webmail.
+  return { version: 1, role: input.role, edgeAddress, originAddress, publicIPv4: input.publicIPv4, port: input.port, peerPublicKey: input.peerPublicKey, ...(input.role === 'edge' ? { publicInterface: input.publicInterface } : {}), ...(input.wkd ? { wkd: true } : {}) };
 }
 
 /** This namespace forwards SMTP packets only; it never terminates SMTP/TLS. */
 export function smtpTunnelPlan(input) {
   const p = validateSmtpTunnel(input), edge = p.role === 'edge';
   const address = edge ? p.edgeAddress : p.originAddress;
+  const wkdNat = p.wkd ? `\n    iifname "${p.publicInterface}" ip daddr ${p.publicIPv4} tcp dport 443 dnat to ${p.originAddress}:${WKD_PORT}` : '';
+  const wkdForward = p.wkd ? `\n    iifname "${p.publicInterface}" oifname "${device}" ip daddr ${p.originAddress} tcp dport ${WKD_PORT} ct status dnat accept` : '';
+  const wkdInput = p.wkd ? `\n    iifname "${device}" tcp dport ${WKD_PORT} accept` : '';
   const nft = edge ? `table ip pgmailcryp_smtp_nat {
   chain incoming { type nat hook prerouting priority dstnat; policy accept;
-    iifname "${p.publicInterface}" ip daddr ${p.publicIPv4} tcp dport 25 dnat to ${p.originAddress}:25
+    iifname "${p.publicInterface}" ip daddr ${p.publicIPv4} tcp dport 25 dnat to ${p.originAddress}:25${wkdNat}
   }
   chain outgoing { type nat hook postrouting priority srcnat; policy accept;
     oifname "${p.publicInterface}" ip saddr ${p.originAddress} tcp dport 25 snat to ${p.publicIPv4}
@@ -45,7 +53,7 @@ table inet pgmailcryp_smtp {
   }
   chain forward { type filter hook forward priority filter; policy accept;
     ct state established,related accept
-    iifname "${p.publicInterface}" oifname "${device}" ip daddr ${p.originAddress} tcp dport 25 ct status dnat accept
+    iifname "${p.publicInterface}" oifname "${device}" ip daddr ${p.originAddress} tcp dport 25 ct status dnat accept${wkdForward}
     iifname "${device}" oifname "${p.publicInterface}" ip saddr ${p.originAddress} tcp dport 25 accept
     iifname "${device}" drop
     oifname "${device}" drop
@@ -54,7 +62,7 @@ table inet pgmailcryp_smtp {
 ` : `table inet pgmailcryp_smtp {
   chain input { type filter hook input priority filter; policy accept;
     iifname "${device}" ct state established,related accept
-    iifname "${device}" tcp dport 25 accept
+    iifname "${device}" tcp dport 25 accept${wkdInput}
     iifname "${device}" drop
   }
   chain output { type filter hook output priority filter; policy accept;

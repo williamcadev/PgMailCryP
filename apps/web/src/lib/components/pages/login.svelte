@@ -18,7 +18,9 @@
 	import { loginAddress } from '$lib/shared/account-id';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import UserIcon from '@lucide/svelte/icons/user-round';
-	import { keepSignedInKey, openSigningKey, signInWithKey, type OpenedKey } from '$lib/client/pgp-auth';
+	import { confirmAfterSignIn, keepSignedInKey, openSigningKey, signInWithKey, type OpenedKey } from '$lib/client/pgp-auth';
+	import RevokeKeyForm from '$lib/components/account/revoke-key-form.svelte';
+	import ClientIntegrityNote from '$lib/components/account/client-integrity.svelte';
 
 	// Bundled PgMailCryP: no password. The identifier names the account and the
 	// OpenPGP key, opened here with its passphrase, signs a server challenge.
@@ -66,6 +68,7 @@
 		if (!key) return;
 		try {
 			if (!await keepSignedInKey(key)) toast.warning('Connecté, mais cette clé ne correspond à aucune boîte publiée.');
+			await confirmAfterSignIn(key);
 		} catch {
 			toast.warning('Connecté. Ouvre ta clé depuis ta boîte.');
 		}
@@ -277,6 +280,7 @@
 				{/if}
 			</Field.Group>
 		</form>
+		{#if account}<RevokeKeyForm domain={account.domain} /><div class="mt-4"><ClientIntegrityNote compact /></div>{/if}
 	{:else}
 		<form onsubmit={verifyCode}>
 			<Field.Group>

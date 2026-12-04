@@ -70,7 +70,11 @@ declare global {
       authz?: Promise<import("$lib/server/authz.js").Authz>;
     }
 
-    // interface Error {}
+    interface Error {
+      message: string;
+      /** Machine-readable reason, e.g. STEP_UP_REQUIRED. */
+      code?: string;
+    }
     // interface PageData {}
     interface PageState {
       /** Shallow-routed "view entire message" overlay (clipped-message notice). */

@@ -41,7 +41,7 @@
   async function unlock() {
     if (!deviceKey) return;
     busy = true; error = '';
-    try { pgpKeys.set(userId, mailboxId, await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: deviceKey.privateKeyArmored }), passphrase })); }
+    try { await pgpKeys.unlock(userId, mailboxId, deviceKey, passphrase); }
     catch { error = 'Phrase de passe incorrecte ou clé invalide.'; }
     finally { passphrase = ''; busy = false; }
   }
@@ -113,7 +113,7 @@
     {#if scope.current?.internalOnly}<p class="text-muted-foreground text-xs">Envoi limité aux adresses <strong>@{scope.current.domain}</strong> par l’administrateur.</p>{/if}
     <fieldset class="grid gap-2" disabled={busy || !!pending}>
       <label class="grid gap-1">À<input class="rounded-md border bg-background p-2" bind:value={toText} oninput={changed} placeholder="adresse@domaine, …" /></label>
-      <div class="grid grid-cols-2 gap-2"><label class="grid gap-1">Cc<input class="rounded-md border bg-background p-2" bind:value={ccText} oninput={changed} /></label><label class="grid gap-1">Cci<input class="rounded-md border bg-background p-2" bind:value={bccText} oninput={changed} /></label></div>
+      <div class="grid grid-cols-2 gap-2"><label class="grid min-w-0 gap-1">Cc<input class="min-w-0 rounded-md border bg-background p-2" bind:value={ccText} oninput={changed} /></label><label class="grid min-w-0 gap-1">Cci<input class="min-w-0 rounded-md border bg-background p-2" bind:value={bccText} oninput={changed} /></label></div>
       <label class="grid gap-1">Objet (chiffré)<input class="rounded-md border bg-background p-2" bind:value={subject} oninput={changed} /></label>
       <label class="grid gap-1">Message<textarea class="min-h-40 rounded-md border bg-background p-2" bind:value={text} oninput={changed}></textarea></label>
       <label class="grid gap-1 text-xs">Pièces jointes · 4 Mio au total<input type="file" multiple onchange={addFiles} /></label>

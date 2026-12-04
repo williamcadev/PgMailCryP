@@ -78,7 +78,7 @@ export async function configureStalwart({ url, domain, credentialFile, smtpPassw
     roles: { '@type': 'User' },
     credentials: { '0': { '@type': 'Password', secret: smtpPassword } },
   });
-  await upsert('MtaRoute', { '@type': 'Relay', name: 'pgmailcryp-ingress', host: '127.0.0.1', port: 2525, protocol: 'smtp', implicitTls: false, allowInvalidCerts: false, authUsername: 'stalwart', authSecret: { '@type': 'Value', secret: ingressPassword } });
+  await upsert('MtaRoute', { '@type': 'Relay', name: 'pgmailcryp-ingress', host: '127.0.0.1', port: 2525, protocol: 'smtp', implicitTls: false, allowInvalidCerts: false, auth: { '@type': 'Basic', username: 'stalwart', secret: { '@type': 'Value', secret: ingressPassword } } });
   await upsert('MtaTlsStrategy', { name: 'pgmailcryp-loopback', startTls: 'disable', dane: 'disable', mtaSts: 'disable' });
   await upsert('MtaRoute', { '@type': 'Relay', name: 'pgmailcryp-closed', host: '127.0.0.1', port: 9, protocol: 'smtp', implicitTls: false, allowInvalidCerts: false });
   await singleton('MtaOutboundStrategy', closedStrategy(domain));

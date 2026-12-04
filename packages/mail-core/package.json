@@ -7,6 +7,7 @@
   "exports": {
     "./attachment-scan": "./src/attachment-scan.ts",
     "./attachment-scan-rules": "./src/attachment-scan-rules.ts",
+    "./autocrypt": "./src/autocrypt.ts",
     "./bounce": "./src/bounce.ts",
     "./calendar": "./src/calendar.ts",
     "./change-log": "./src/change-log.ts",
@@ -14,6 +15,7 @@
     "./contacts": "./src/contacts.ts",
     "./cron": "./src/cron.ts",
     "./crypto": "./src/crypto.ts",
+    "./delivery-report": "./src/delivery-report.ts",
     "./drafts": "./src/drafts.ts",
     "./export": "./src/export.ts",
     "./events-consumer": "./src/events-consumer.ts",
@@ -43,6 +45,7 @@
     "./sanitize-email": "./src/sanitize-email.ts",
     "./ssrf": "./src/ssrf.ts",
     "./welcome": "./src/welcome.ts",
+    "./wkd-export": "./src/wkd-export.ts",
     "./webhooks": "./src/webhooks.ts",
     "./signature-detect": "./src/signature-detect.ts",
     "./search": "./src/search.ts",

@@ -110,11 +110,16 @@ si les membres peuvent écrire hors de ton serveur.
 ### Sauvegarder et mettre à jour
 
 Une tâche quotidienne (`infra/server/routine.sh`) fait une sauvegarde chiffrée,
-garde les plus récentes et renouvelle le certificat SMTP par DNS-01. Le
-renouvellement automatique demande un jeton Cloudflare limité à *Zone → DNS →
-Edit* sur ta seule zone ; sans lui, la tâche t’avertit 30 jours avant
-l’expiration. Les [outils de maintenance](docs/backup-restore.md) font aussi des
-restaurations vérifiées et des mises à jour avec image de récupération. Les clés privées OpenPGP ne sont jamais sur le serveur : chaque
+garde les plus récentes, en envoie une copie hors site (`offsite-setup`), en
+teste une par semaine en l’ouvrant, vérifie les mises à jour de Stalwart, Node et
+Tor, et renouvelle le certificat SMTP par DNS-01. Le renouvellement automatique
+demande un jeton Cloudflare limité à *Zone → DNS → Edit* sur ta seule zone ;
+sans lui, la tâche t’avertit 30 jours avant l’expiration. `doctor.mjs`
+diagnostique toute l’installation et un moniteur t’alerte (coffre resté fermé,
+certificat, disque, sauvegardes). Une seule commande `upgrade` teste d’abord la
+nouvelle version sur une installation jetable, sauvegarde, installe, puis
+revient seule en arrière en cas d’échec ([détails](docs/backup-restore.md),
+[exploitation](docs/native-server.md)). Les clés privées OpenPGP ne sont jamais sur le serveur : chaque
 personne exporte sa propre sauvegarde chiffrée.
 
 ## Ce que le serveur peut encore voir

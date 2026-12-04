@@ -6,20 +6,37 @@ import * as openpgp from 'openpgp';
 import { deletePgpDraft, mailboxPgpPublicKey, sendPgpMessage } from '$lib/rpc/pgp.remote';
 import { myMailboxes } from '$lib/rpc/mailbox.remote';
 import { encryptPgpMail, type PgpAttachment, type PgpCompose, type PgpContact } from '$lib/client/pgp-compose';
-import { loadDeviceKey, removeLocalPgpDraft, saveDeviceKey, saveLocalPgpDraft, type LocalPgpDraft } from '$lib/client/pgp-local';
+import { loadDeviceKey, removeLocalPgpDraft, saveDeviceKey, saveLocalPgpDraft, type DevicePgpKey, type LocalPgpDraft } from '$lib/client/pgp-local';
+import { protectKey, splitPrivateKeys, usesArgon2 } from '$lib/client/pgp-keyring';
 import { syncContacts } from '$lib/client/pgp-contacts.svelte';
 
 const unlocked = $state<Record<string, openpgp.PrivateKey>>({});
+// Keys replaced after a compromise: only to read older mail, never to sign.
+const retired: Record<string, openpgp.PrivateKey[]> = {};
 const slot = (userId: string, mailboxId: string) => `${userId}:${mailboxId}`;
 
 export const pgpKeys = {
   get: (userId: string, mailboxId: string): openpgp.PrivateKey | null => unlocked[slot(userId, mailboxId)] ?? null,
-  set: (userId: string, mailboxId: string, key: openpgp.PrivateKey) => {
+  /** Current key first, then older keys: everything that may decrypt. */
+  all: (userId: string, mailboxId: string): openpgp.PrivateKey[] => {
+    const current = unlocked[slot(userId, mailboxId)];
+    return current ? [current, ...(retired[slot(userId, mailboxId)] ?? [])] : [];
+  },
+  set: (userId: string, mailboxId: string, key: openpgp.PrivateKey, older: openpgp.PrivateKey[] = []) => {
     unlocked[slot(userId, mailboxId)] = key;
+    retired[slot(userId, mailboxId)] = older;
     // An unlocked key also restores the contact book saved on the server.
     if (typeof localStorage !== 'undefined') void syncContacts(userId, mailboxId, key).catch(() => {});
   },
-  forget: (userId: string, mailboxId: string) => { delete unlocked[slot(userId, mailboxId)]; },
+  /** Open this device's stored keys for one mailbox with the passphrase. */
+  unlock: async (userId: string, mailboxId: string, device: DevicePgpKey, passphrase: string) => {
+    const open = async (armored: string) => openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: armored }), passphrase });
+    const key = await open(device.privateKeyArmored);
+    const older = await Promise.all((device.retiredArmored ?? []).map(open));
+    pgpKeys.set(userId, mailboxId, key, older);
+    return key;
+  },
+  forget: (userId: string, mailboxId: string) => { delete unlocked[slot(userId, mailboxId)]; delete retired[slot(userId, mailboxId)]; },
 };
 
 export type SendScope = { internalOnly: boolean; domain: string } | null | undefined;
@@ -69,14 +86,17 @@ export async function unlockAtLogin(userId: string, passphrase: string, file?: F
     if (!published) continue;
     let device = loadDeviceKey(localStorage, userId, box.id);
     if (!device && file) {
-      if (file.size > 100_000) throw new Error('Fichier de clé trop volumineux.');
-      const key = await openpgp.readPrivateKey({ armoredKey: await file.text() });
+      if (file.size > 400_000) throw new Error('Fichier de clé trop volumineux.');
+      const [current, ...older] = splitPrivateKeys(await file.text());
+      if (!current) continue;
+      const key = await openpgp.readPrivateKey({ armoredKey: current });
       if (key.getFingerprint().toUpperCase() !== published.fingerprint) continue;
       const plain = key.isDecrypted() ? key : await openpgp.decryptKey({ privateKey: key, passphrase });
-      device = await saveDeviceKey(localStorage, userId, box.id, (await openpgp.encryptKey({ privateKey: plain, passphrase })).armor());
+      const stored = !key.isDecrypted() && usesArgon2(key) ? key : await protectKey(plain, passphrase);
+      device = await saveDeviceKey(localStorage, userId, box.id, stored.armor(), older);
     }
     if (!device || device.fingerprint !== published.fingerprint) continue;
-    pgpKeys.set(userId, box.id, await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: device.privateKeyArmored }), passphrase }));
+    await pgpKeys.unlock(userId, box.id, device, passphrase);
     opened++;
   }
   return opened;

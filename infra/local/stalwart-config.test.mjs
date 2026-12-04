@@ -50,6 +50,12 @@ test('a second installation pass preserves Stalwart identities without patching 
     assert.equal(objects.get('NetworkListener').size, 3);
     // Without explicit sending, no expression may reach Internet MX servers.
     assert.ok([...objects.get('MtaRoute').values()].some((item) => item.name === 'pgmailcryp-closed' && item.host === '127.0.0.1'));
+    // Stalwart 1.2.2: relay credentials live in `auth`; the old authUsername/authSecret fields are dropped.
+    const ingress = [...objects.get('MtaRoute').values()].find((item) => item.name === 'pgmailcryp-ingress');
+    assert.equal(ingress.auth['@type'], 'Basic');
+    assert.equal(ingress.auth.username, 'stalwart');
+    assert.equal(ingress.auth.secret['@type'], 'Value');
+    assert.ok(!('authUsername' in ingress) && !('authSecret' in ingress));
     assert.ok(!/'(?:mx|default|pgmailcryp-internet)'/.test(JSON.stringify(closedStrategy('example.net'))));
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

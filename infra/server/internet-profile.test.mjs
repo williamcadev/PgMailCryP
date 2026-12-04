@@ -36,7 +36,8 @@ test('direct and relay routing preserve local ingress and never select an invali
   const profile = { ...base, outbound: { mode: 'relay', relay: { host: 'smtp.provider.example', port: 587, tls: 'starttls', username: 'account', passwordFile: '/etc/stalwart/relay-secret' } } };
   const relay = internetOutboundPlan(profile);
   assert.equal(relay.route.implicitTls, false);
-  assert.equal(relay.route.authSecret['@type'], 'File');
+  assert.equal(relay.route.auth['@type'], 'Basic');
+  assert.equal(relay.route.auth.secret['@type'], 'File');
   assert.equal(relay.tlsStrategy.dane, 'disable');
   assert.equal(internetDnsPlan(profile, publicKey).mailActivation.spf, null, 'relay SPF must come from its operator');
   assert.throws(() => validateInternetProfile({ ...profile, outbound: { mode: 'relay', relay: { ...profile.outbound.relay, password: 'DO_NOT_EMBED' } } }), /embed/);

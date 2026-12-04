@@ -63,6 +63,11 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   webAccessPolicy(webAccess, Boolean(mode));
   smtpSend ??= previous?.smtpSend ?? false;
   ({ smtpTransport, smtpTunnel } = resolveSmtpTransport({ requested: smtpTransport, smtpTunnel, previous }));
+  // Public-key directory (WKD): enabled by infra/server/wkd.mjs enable, which
+  // first installs a certificate for openpgpkey.<domain>. Public keys only.
+  const wkd = previous?.wkd?.enabled ? { enabled: true, host: `openpgpkey.${domain}` } : undefined;
+  if (wkd && smtpTransport.mode === 'local') throw new Error('The key directory needs a public address: direct or vps SMTP transport');
+  if (wkd && smtpTunnel) smtpTunnel = { ...smtpTunnel, wkd: true };
   if (smtpTransport.mode === 'direct' && (runtime !== 'node' || (!mode && !tor))) throw new Error('Direct SMTP requires the native runtime and HTTPS or Tor web access');
   if (smtpSend && smtpTransport.mode === 'local') throw new Error('External sending requires direct or vps SMTP');
   if (smtpTunnel !== undefined) {
@@ -119,7 +124,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     name: project,
     services: {
       network: { image: versions.node, command: ['node', '--max-old-space-size=16', '-e', 'setInterval(() => {}, 3600000)'], restart: 'unless-stopped', init: true, mem_limit: '64m', cpus: 0.1,
-        ports: [...(tor ? [] : [`127.0.0.1:${port}:${tls ? 8443 : 8787}`]), `127.0.0.1:${port + 22}:8080`, ...(smtpTransport.mode === 'direct' ? [`${smtpTransport.bindIPv4}:25:25`] : [])] },
+        ports: [...(tor ? [] : [`127.0.0.1:${port}:${tls ? 8443 : 8787}`]), `127.0.0.1:${port + 22}:8080`, ...(smtpTransport.mode === 'direct' ? [`${smtpTransport.bindIPv4}:25:25`, ...(wkd ? [`${smtpTransport.bindIPv4}:443:4443`] : [])] : [])] },
       app: { build: { context: source, dockerfile: runtime === 'node' ? 'infra/server/Dockerfile' : 'infra/local/Dockerfile' }, image: `${project}:local`, network_mode: 'service:network', depends_on: ['network'], restart: 'unless-stopped', init: true, mem_limit: runtime === 'node' ? '1024m' : '2304m', cpus: 1.5,
         volumes: [`${directory}:/runtime`, ...(tor ? ['web-socket:/run/pgmailcryp-web'] : [])],
         environment: { WRANGLER_SEND_METRICS: 'false', CI: 'true', ...(runtime === 'node' && !tor ? { HOST: '0.0.0.0' } : {}) } },
@@ -158,8 +163,21 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     compose.networks = { onion: {} };
     compose.volumes['web-socket'] = {};
   }
+  if (wkd) {
+    const { uid, gid } = await lstat(directory);
+    for (const name of ['wkd', 'wkd-tls']) await mkdir(join(directory, name), { recursive: true, mode: name === 'wkd' ? 0o755 : 0o700 });
+    // Static public keys only, read-only, in the shared namespace so the SMTP
+    // tunnel can forward 443 here. It sees no application file or secret.
+    compose.services.wkd = {
+      image: `${project}:local`, command: ['node', 'infra/server/wkd.mjs', 'serve'], user: `${uid}:${gid}`,
+      network_mode: 'service:network', depends_on: ['network'], restart: 'unless-stopped', init: true,
+      cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], read_only: true, mem_limit: '96m', cpus: 0.25,
+      environment: { WKD_DOMAIN: domain, WKD_ROOT: '/wkd', WKD_TLS: '/tls' },
+      volumes: [`${join(directory, 'wkd')}:/wkd:ro`, `${join(directory, 'wkd-tls')}:/tls:ro`],
+    };
+  }
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, ...(volumeDir ? { volumeDir } : {}), ...(smtpSend ? { smtpSend: true } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, ...(volumeDir ? { volumeDir } : {}), ...(smtpSend ? { smtpSend: true } : {}), ...(wkd ? { wkd } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }

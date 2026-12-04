@@ -54,14 +54,17 @@ export async function backup({ state, output, keyFile }) {
     await docker(state, ['start', 'app', 'bridge', 'stalwart', ...(torId ? ['tor'] : [])]); stopped.length = 0;
     const verifier = fileURLToPath(new URL('./verify.mjs', import.meta.url));
     await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,source=${join(stage, 'state')},target=/runtime`, '--mount', `type=bind,source=${verifier},target=/verify.mjs,readonly`, appImage, 'node', '/verify.mjs']);
-    return { ...await sealArchive(stage, output, key), appImage };
+    const sealed = await sealArchive(stage, output, key);
+    // Image IDs only (no data): lets cleanup keep every image a retained backup needs.
+    await writeFile(`${output}.images.json`, JSON.stringify({ appImage, ...(tunnelImage ? { tunnelImage } : {}), ...(torImage ? { torImage } : {}) }), { mode: 0o600 });
+    return { ...sealed, appImage };
   } finally {
     try { if (stopped.length) await docker(state, ['start', ...stopped.reverse()]); }
     finally { if (stage) await rm(stage, { recursive: true, force: true }); await rm(lock, { recursive: true, force: true }); }
   }
 }
 
-export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, smtpBind, renewLocalTls = false, volumeDir }) {
+export async function restore({ input, state, keyFile, port, certFile, tlsKeyFile, smtpBind, renewLocalTls = false, volumeDir, rebuildMissing = false }) {
   input = resolve(input); state = resolve(state); keyFile = resolve(keyFile);
   await absent(state); outside(input, state); outside(keyFile, state);
   const key = await recoveryKey(keyFile);
@@ -77,11 +80,14 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     if (usesTor(metadata.installation) && !/^sha256:[a-f0-9]{64}$/.test(metadata.torImage ?? '')) throw new Error('Snapshot is missing its exact Tor image');
     const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
     if (JSON.stringify(metadata.versions) !== JSON.stringify(versions)) throw new Error('Restore using the source version of PgMailCryP before upgrading');
-    // Preserve the exact application image for this first restore. Cross-host
-    // recovery requires docker save/load until release images are published.
-    await run('docker', ['image', 'inspect', metadata.appImage], true);
-    if (metadata.installation.smtpTunnel) await run('docker', ['image', 'inspect', metadata.tunnelImage], true);
-    if (usesTor(metadata.installation)) await run('docker', ['image', 'inspect', metadata.torImage], true);
+    // Prefer the exact images of the snapshot. When one is gone (pruned, other
+    // host), --rebuild-missing-images builds it from this source instead: the
+    // release pins are identical (checked above) and the database refuses any
+    // migration it does not know (hash-locked), so data cannot be misread.
+    const present = (id) => run('docker', ['image', 'inspect', id], true).then(() => true, () => false);
+    const missing = [];
+    for (const [service, id] of [['app', metadata.appImage], ...(metadata.installation.smtpTunnel ? [['tunnel', metadata.tunnelImage]] : []), ...(usesTor(metadata.installation) ? [['tor', metadata.torImage]] : [])]) if (!await present(id)) missing.push(service);
+    if (missing.length && !rebuildMissing) throw new Error(`Exact image(s) missing for ${missing.join(', ')}; load them (docker load) or rerun with --rebuild-missing-images to build them from this source`);
     // A chosen Stalwart folder must start empty, like new Docker volumes.
     if (volumeDir) for (const name of ['stalwart-config', 'stalwart-data']) {
       const entries = await readdir(join(resolve(volumeDir), name)).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
@@ -93,9 +99,14 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     const installation = await renderLocalInstall({ domain: metadata.installation.domain, output: state, port: port ?? metadata.installation.port, runtime: 'node', tlsMode: metadata.installation.tls?.mode, webAccess: metadata.installation.webAccess, smtpSend: metadata.installation.smtpSend, registration: metadata.installation.registration, volumeDir, smtpTunnel: metadata.installation.smtpTunnel, smtpTransport: smtpBind ? { mode: 'direct', bindIPv4: smtpBind } : metadata.installation.smtpTransport, origin: metadata.installation.tls?.mode === 'provided' ? metadata.installation.origin : undefined, certFile, keyFile: tlsKeyFile, renewLocalTls });
     await rm(join(state, 'setup-url.txt'), { force: true });
     if (installation.project === metadata.installation.project) throw new Error('Restore must use a distinct installation directory');
-    await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);
-    if (installation.smtpTunnel) await run('docker', ['tag', metadata.tunnelImage, `${installation.project}:smtp-tunnel`]);
-    if (usesTor(installation)) await run('docker', ['tag', metadata.torImage, `${installation.project}:tor`]);
+    if (missing.length) {
+      console.log(`Building ${missing.join(', ')} from this source (exact snapshot image unavailable)`);
+      await docker(state, ['build', ...missing]);
+    }
+    if (!missing.includes('app')) await run('docker', ['tag', metadata.appImage, `${installation.project}:local`]);
+    if (installation.smtpTunnel && !missing.includes('tunnel')) await run('docker', ['tag', metadata.tunnelImage, `${installation.project}:smtp-tunnel`]);
+    if (usesTor(installation) && !missing.includes('tor')) await run('docker', ['tag', metadata.torImage, `${installation.project}:tor`]);
+    const appImage = missing.includes('app') ? await run('docker', ['image', 'inspect', '--format', '{{.Id}}', `${installation.project}:local`], true) : metadata.appImage;
     await docker(state, ['create', 'network', ...(installation.smtpTunnel ? ['tunnel'] : []), 'app', 'bridge', 'stalwart', ...(usesTor(installation) ? ['tor'] : [])]);
     // Empty new volumes only: no existing installation or volume is replaced.
     await docker(state, ['cp', `${join(snapshot, 'stalwart-config')}/.`, 'stalwart:/etc/stalwart']);
@@ -107,9 +118,9 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
     if (!Number.isSafeInteger(uid) || !Number.isSafeInteger(gid) || uid <= 0 || gid <= 0) throw new Error('Cannot determine unprivileged Stalwart volume owner');
     const container = await docker(state, ['ps', '-a', '-q', 'stalwart'], true);
     const ownership = `const fs=require('node:fs');function visit(p){const s=fs.lstatSync(p);if(s.isSymbolicLink())throw Error('Unexpected volume link');if(s.isDirectory())for(const n of fs.readdirSync(p))visit(p+'/'+n);fs.chownSync(p,${uid},${gid});}visit('/etc/stalwart');visit('/var/lib/stalwart');`;
-    await run('docker', ['run', '--rm', '--network', 'none', '--user', '0', '--volumes-from', container, metadata.appImage, 'node', '-e', ownership]);
+    await run('docker', ['run', '--rm', '--network', 'none', '--user', '0', '--volumes-from', container, appImage, 'node', '-e', ownership]);
     const verifier = fileURLToPath(new URL('./verify.mjs', import.meta.url));
-    await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,source=${state},target=/runtime`, '--mount', `type=bind,source=${verifier},target=/verify.mjs,readonly`, metadata.appImage, 'node', '/verify.mjs']);
+    await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,source=${state},target=/runtime`, '--mount', `type=bind,source=${verifier},target=/verify.mjs,readonly`, appImage, 'node', '/verify.mjs']);
     await writeFile(join(state, 'restore.json'), JSON.stringify({ version: 1, restored: new Date().toISOString(), sourceCreated: metadata.created, status: 'stopped-integrity-verified' }), { mode: 0o600 });
     return installation;
   } catch (error) {
@@ -118,36 +129,211 @@ export async function restore({ input, state, keyFile, port, certFile, tlsKeyFil
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
 
+/**
+ * Open an encrypted backup into a scratch folder next to it (inside the
+ * vault), check every database and stored object without network access,
+ * and record the result for `doctor` and the monitor. Nothing is restored.
+ */
+export async function verifyBackup({ input, keyFile, record = true }) {
+  input = resolve(input); keyFile = resolve(keyFile);
+  const key = await recoveryKey(keyFile);
+  const stage = await mkdtemp(join(dirname(input), '.pgmailcryp-verify-'));
+  const result = { version: 1, at: new Date().toISOString(), backup: input.split(sep).pop(), ok: false };
+  try {
+    await openArchive(input, join(stage, 'snapshot'), key);
+    const snapshot = join(stage, 'snapshot');
+    const metadata = JSON.parse(await readFile(join(snapshot, 'snapshot.json'), 'utf8'));
+    if (metadata.version !== 1 || !metadata.installation?.domain) throw new Error('Unsupported snapshot');
+    for (const name of ['stalwart-config', 'stalwart-data', 'state/secrets.json', 'state/native/mail.sqlite']) await access(join(snapshot, name));
+    // The release's pinned Node image, not the application image: the check
+    // must still work after older application images were pruned.
+    const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
+    const verifier = fileURLToPath(new URL('./verify.mjs', import.meta.url));
+    const output = await run('docker', ['run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp', '--mount', `type=bind,source=${join(snapshot, 'state')},target=/runtime`, '--mount', `type=bind,source=${verifier},target=/verify.mjs,readonly`, versions.node, 'node', '/verify.mjs'], true);
+    const verified = JSON.parse(output.split('\n').filter(Boolean).pop());
+    const exactImage = await run('docker', ['image', 'inspect', metadata.appImage], true).then(() => true, () => false);
+    Object.assign(result, { ok: verified.status === 'verified', created: metadata.created, objects: verified.objects, counts: verified.counts, exactImage });
+    return result;
+  } catch (error) {
+    result.error = String(error.message).slice(0, 200);
+    return result;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+    if (record) {
+      const path = join(dirname(input), '.last-restore-test.json');
+      await writeFile(`${path}.next`, JSON.stringify(result), { mode: 0o600 });
+      await (await import('node:fs/promises')).rename(`${path}.next`, path);
+    }
+  }
+}
+
+const RECOVERY = 'pgmailcryp-recovery';
+const CONFIG_FILES = ['compose.json', 'installation.json', 'bridge.env', '.dev.vars', 'web.json', 'inbound.json', 'jobs.json', 'stalwart-inbound.json'];
+
+async function images(state, installation) {
+  const found = {};
+  for (const service of ['app', 'tunnel', 'tor']) {
+    const id = await docker(state, ['ps', '-q', service], true).catch(() => '');
+    if (id) found[service] = await run('docker', ['inspect', '--format', '{{.Image}}', id], true);
+  }
+  if (!found.app) throw new Error('The application is not running; upgrade needs a working installation to fall back to');
+  return found;
+}
+
+/** Image IDs that retained backups name in their sidecar files. */
+export async function imagesNeededByBackups(folder) {
+  const ids = [];
+  for (const name of await readdir(folder).catch(() => [])) {
+    if (!name.endsWith('.pgm.images.json')) continue;
+    try { if ((await access(join(folder, name.slice(0, -'.images.json'.length)).then(() => true, () => false)))) ids.push(...Object.values(JSON.parse(await readFile(join(folder, name), 'utf8')))); } catch { /* unreadable sidecar: ignored */ }
+  }
+  return ids.filter((id) => typeof id === 'string');
+}
+
+/** Keep the newest `keep` recovery tags of each service; never one in use
+ * or needed to restore a retained backup. */
+export async function pruneRecovery({ keep = 3, inUse = [], backups } = {}) {
+  if (backups) inUse = [...inUse, ...await imagesNeededByBackups(backups)];
+  const listing = await run('docker', ['images', RECOVERY, '--format', '{{.Tag}} {{.ID}} {{.CreatedAt}}'], true).catch(() => '');
+  const rows = listing.split('\n').filter(Boolean).map((line) => { const [tag, id, ...date] = line.split(' '); return { tag, id, created: Date.parse(date.slice(0, 2).join('T') + 'Z') || 0 }; });
+  const removed = [];
+  for (const service of ['app', 'local', 'tunnel', 'tor']) {
+    const mine = rows.filter((row) => row.tag.startsWith(`${service}-`)).sort((a, b) => b.created - a.created || (a.tag < b.tag ? 1 : -1));
+    for (const row of mine.slice(keep)) {
+      if (inUse.some((id) => id.replace('sha256:', '').startsWith(row.id))) continue;
+      await run('docker', ['rmi', `${RECOVERY}:${row.tag}`], true).then(() => removed.push(row.tag), () => {});
+    }
+  }
+  // Build cache grows by gigabytes per build; keep a bounded amount.
+  await run('docker', ['builder', 'prune', '-f', '--keep-storage', '8GB'], true).catch(() => run('docker', ['builder', 'prune', '-f', '--reserved-space', '8GB'], true)).catch(() => {});
+  return removed;
+}
+
+/**
+ * Copy, replace or remove application data as root inside a throwaway
+ * container without network: the services write their files as root (or as
+ * Stalwart's user), which the administrator account cannot read. `cp -a`
+ * keeps owners and modes so a rollback restores them exactly.
+ */
+async function asRoot(script, mounts) {
+  const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));
+  await run('docker', ['run', '--rm', '--network', 'none', '--user', '0', '--entrypoint', 'sh',
+    ...mounts.flatMap(([source, target, readonly, type = 'bind']) => ['--mount', `type=${type},source=${source},target=${target}${readonly ? ',readonly' : ''}`]),
+    versions.node, '-c', script], true);
+}
+async function copyTree(from, to) {
+  await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+  await asRoot(`rm -rf "/to/${to.split(sep).pop()}" && cp -a /from "/to/${to.split(sep).pop()}"`, [[from, '/from', true], [dirname(to), '/to']]);
+}
+async function removeTree(path) { await asRoot(`rm -rf "/parent/${path.split(sep).pop()}"`, [[dirname(path), '/parent']]); }
+// Named Docker volumes (no volumeDir): copied by a root container that mounts
+// them, so Stalwart's files keep their owner (docker cp gives them to the caller).
+async function volumeToTree(volume, to) {
+  await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+  await asRoot(`rm -rf "/to/${to.split(sep).pop()}" && cp -a /from "/to/${to.split(sep).pop()}"`, [[volume, '/from', true, 'volume'], [dirname(to), '/to']]);
+}
+async function treeToVolume(from, volume) {
+  await asRoot('find /to -mindepth 1 -delete && cp -a /from/. /to/', [[from, '/from', true], [volume, '/to', false, 'volume']]);
+}
+
+/**
+ * Every service running and the application ready, on two consecutive
+ * reports: a crash-looping container can look "running" for a moment.
+ */
+export async function settledHealth(diagnose, state, { attempts = 30, interval = 2000 } = {}) {
+  let streak = 0, last = [];
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const report = await diagnose({ state, mount: dirname(state), offline: true, skipVault: true });
+    last = report.results.filter((item) => item.status === 'fail' && /^(service-|app-health|ports|tor|installation)/.test(item.id));
+    if (!report.results.some((item) => item.id === 'app-health' && item.status === 'ok')) last.push({ id: 'app-health', detail: 'not confirmed ready' });
+    streak = last.length ? 0 : streak + 1;
+    if (streak >= 2) return [];
+    await new Promise((accept) => setTimeout(accept, interval));
+  }
+  return last;
+}
+
+/**
+ * Upgrade to the source folder `source` (default: this one):
+ *   1. tag the running images as recovery images;
+ *   2. encrypted backup (verified);
+ *   3. stop the services and copy databases, Stalwart storage and config;
+ *   4. run the new installer (same domain, port and state);
+ *   5. check health with doctor's local checks;
+ *   6. on success switch the stable source link; on any failure put back the
+ *      copies and the previous images, start them, and say so.
+ */
 export async function upgrade(options) {
   const state = resolve(options.state);
-  if (options.image && !/^sha256:[a-f0-9]{64}$/.test(options.image)) throw new Error('Prebuilt upgrade image must be an immutable local SHA-256 image ID');
-  // Archive the running image and data before building or starting new code.
+  const source = resolve(options.source ?? fileURLToPath(new URL('../..', import.meta.url)));
+  const installation = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
+  if (installation.runtime !== 'node') throw new Error('Upgrade supports native installations only');
+  await access(join(source, 'infra/local/install.mjs'));
+  // A complete disposable installation of the new source must pass first.
+  if (!options.skipPreflight) {
+    const { preflight } = await import(pathToFileURL(join(source, 'infra/server/preflight.mjs')).href);
+    await preflight({ state, source });
+  }
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
+  const previous = await images(state, installation);
+  for (const [service, id] of Object.entries(previous)) await run('docker', ['tag', id, `${RECOVERY}:${service === 'app' ? 'local' : service}-before-upgrade-${stamp}`]);
+  console.log(`Recovery images tagged ${RECOVERY}:*-before-upgrade-${stamp}`);
   const recovery = await backup(options);
-  console.log(`Preserve this application image for recovery: ${recovery.appImage}`);
-  const lock = join(state, '.maintenance-lock'); await mkdir(lock, { mode: 0o700 });
+  console.log(`Encrypted backup verified: ${resolve(options.output)}`);
+  const rollback = join(state, '..', `.upgrade-rollback-${stamp}`);
+  const volumeDir = installation.volumeDir;
+  const tor = usesTor(installation);
+  await mkdir(rollback, { mode: 0o700 });
+  // The daily routine and the monitor skip their work while this exists.
+  const upgradeLock = join(state, '..', '.upgrade-in-progress');
+  await writeFile(upgradeLock, JSON.stringify({ pid: process.pid, started: new Date().toISOString(), rollback }), { flag: 'wx', mode: 0o600 });
+  let installed = false;
   try {
-    await writeFile(join(lock, 'operation.json'), JSON.stringify({ operation: 'upgrade', pid: process.pid, started: new Date().toISOString() }), { mode: 0o600 });
-    if (options.image) {
-      await run('docker', ['image', 'inspect', options.image], true);
-      const installation = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
-      await run('docker', ['tag', options.image, `${installation.project}:local`]);
-    } else await docker(state, ['build', 'app']);
-    await docker(state, ['up', '-d', '--no-deps', '--no-build', 'app', 'bridge']);
-    const installation = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
-    let ready = false;
-    for (let attempt = 0; attempt < 60; attempt++) {
-      try {
-        // An onion origin is only reachable through Tor: use the private probe.
-        if (installation.tls || usesTor(installation)) {
-          await docker(state, ['exec', '-T', 'app', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz',{signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok||(await r.json()).runtime!=='node-sqlite')process.exitCode=1}).catch(()=>{process.exitCode=1})"], true); ready = true;
-        } else { const response = await fetch(`${installation.origin}/healthz`, { signal: AbortSignal.timeout(2000) }); ready = response.ok && (await response.json()).runtime === 'node-sqlite'; }
-      } catch { /* starting */ }
-      if (ready) break;
-      await new Promise((accept) => setTimeout(accept, 1000));
+    for (const name of [...(tor ? ['tor'] : []), ...(installation.wkd ? ['wkd'] : []), 'stalwart', 'bridge', 'app']) await docker(state, ['stop', '-t', '40', name]).catch(() => {});
+    await copyTree(join(state, 'native'), join(rollback, 'native'));
+    await copyTree(join(state, 'bridge-state'), join(rollback, 'bridge-state'));
+    for (const file of CONFIG_FILES) await cp(join(state, file), join(rollback, file)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+    if (volumeDir) for (const name of ['stalwart-config', 'stalwart-data']) await copyTree(join(volumeDir, name), join(rollback, name));
+    else for (const name of ['stalwart-config', 'stalwart-data']) await volumeToTree(`${installation.project}_${name}`, join(rollback, name));
+    await run('node', [join(source, 'infra/local/install.mjs'), '--domain', installation.domain, '--port', String(installation.port), '--state', state]);
+    installed = true;
+    const { diagnose } = await import(pathToFileURL(join(source, 'infra/server/doctor.mjs')).href);
+    const broken = await settledHealth(diagnose, state, { attempts: 20 });
+    if (broken.length) throw new Error(`after install: ${broken.map((item) => `${item.id} ${item.detail}`).join('; ')}`);
+    if (options.link) {
+      const link = resolve(options.link), temporary = `${link}.next-${stamp}`;
+      await (await import('node:fs/promises')).symlink(source, temporary);
+      await (await import('node:fs/promises')).rename(temporary, link);
     }
-    if (!ready) throw new Error('Updated server is not ready; encrypted backup retained. Inspect locally before restoring; no automatic schema downgrade was attempted');
-    await writeFile(join(state, 'upgrade.json'), JSON.stringify({ version: 1, upgraded: new Date().toISOString(), backup: resolve(options.output), status: 'application-ready-transport-check-required' }), { mode: 0o600 });
-  } finally { await rm(lock, { recursive: true, force: true }); }
+    const removed = await pruneRecovery({ keep: options.keep ?? 3, inUse: [...Object.values(await images(state, installation)), recovery.appImage], backups: dirname(resolve(options.output)) });
+    await writeFile(join(state, 'upgrade.json'), JSON.stringify({ version: 2, upgraded: new Date().toISOString(), source, backup: resolve(options.output), previousImages: previous, status: 'upgraded-local-checks-passed' }), { mode: 0o600 });
+    await removeTree(rollback);
+    await rm(upgradeLock, { force: true });
+    return { status: 'upgraded', backup: recovery, removed };
+  } catch (error) {
+    console.error(`Upgrade failed: ${error.message}. Rolling back to the previous version…`);
+    try {
+      await docker(state, ['down', '--remove-orphans']).catch(() => {});
+      for (const file of CONFIG_FILES) await cp(join(rollback, file), join(state, file)).catch((cause) => { if (cause.code !== 'ENOENT') throw cause; });
+      await copyTree(join(rollback, 'native'), join(state, 'native'));
+      await copyTree(join(rollback, 'bridge-state'), join(state, 'bridge-state'));
+      const project = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8')).project;
+      for (const [service, id] of Object.entries(previous)) await run('docker', ['tag', id, `${project}:${service === 'app' ? 'local' : service === 'tunnel' ? 'smtp-tunnel' : 'tor'}`]);
+      if (volumeDir) for (const name of ['stalwart-config', 'stalwart-data']) await copyTree(join(rollback, name), join(volumeDir, name));
+      await docker(state, ['create', '--no-build', 'stalwart']);
+      if (!volumeDir) for (const name of ['stalwart-config', 'stalwart-data']) await treeToVolume(join(rollback, name), `${project}_${name}`);
+      await docker(state, ['up', '-d', '--no-build']);
+      const { diagnose } = await import('./doctor.mjs');
+      const stillBroken = await settledHealth(diagnose, state);
+      if (stillBroken.length) throw new Error(`previous version restarted but is not healthy: ${stillBroken.map((item) => `${item.id} ${item.detail}`).join('; ')}`);
+      await writeFile(join(state, 'upgrade.json'), JSON.stringify({ version: 2, failed: new Date().toISOString(), source, error: String(error.message).slice(0, 300), status: 'rolled-back', installedBeforeFailure: installed }), { mode: 0o600 });
+      await removeTree(rollback);
+      await rm(upgradeLock, { force: true });
+    } catch (cause) {
+      throw new Error(`${error.message}; AUTOMATIC ROLLBACK FAILED (${cause.message}). Copies kept in ${rollback}; encrypted backup ${resolve(options.output)}; images ${RECOVERY}:*-before-upgrade-${stamp}`);
+    }
+    throw new Error(`${error.message}. Rolled back: the previous version runs again with its data as before the upgrade.`);
+  }
 }
 
 async function main() {
@@ -164,13 +350,21 @@ async function main() {
     console.log(`Preserve this application image for recovery: ${result.appImage}`); return;
   }
   if (command === 'upgrade' && flag('--state') && flag('--output') && flag('--key-file')) {
-    await upgrade({ state: flag('--state'), output: flag('--output'), keyFile: flag('--key-file'), image: flag('--image') });
-    console.log('Upgrade started successfully with a verified encrypted backup retained. Check SMTP delivery before reopening access.'); return;
+    const result = await upgrade({ state: flag('--state'), output: flag('--output'), keyFile: flag('--key-file'), source: flag('--source'), link: flag('--link'), skipPreflight: args.includes('--skip-preflight'), keep: flag('--keep') ? Number(flag('--keep')) : undefined });
+    console.log(`Upgrade complete; encrypted backup kept. Old recovery images removed: ${result.removed.length}. Run doctor.mjs for the Internet checks.`); return;
+  }
+  if (command === 'verify-backup' && flag('--input') && flag('--key-file')) {
+    const result = await verifyBackup({ input: flag('--input'), keyFile: flag('--key-file') });
+    console.log(JSON.stringify(result));
+    if (!result.ok) process.exitCode = 1; return;
+  }
+  if (command === 'prune-recovery') {
+    console.log(`Removed: ${(await pruneRecovery({ keep: flag('--keep') ? Number(flag('--keep')) : 3, backups: flag('--backups') })).join(', ') || 'nothing'}`); return;
   }
   if (command === 'restore' && flag('--state') && flag('--input') && flag('--key-file')) {
-    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), smtpBind: flag('--smtp-bind'), renewLocalTls: args.includes('--renew-local-tls'), volumeDir: flag('--volume-dir') });
+    const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), smtpBind: flag('--smtp-bind'), renewLocalTls: args.includes('--renew-local-tls'), volumeDir: flag('--volume-dir'), rebuildMissing: args.includes('--rebuild-missing-images') });
     console.log(`Restore integrity verified at ${result.origin}; services remain stopped. Start with docker compose -f STATE/compose.json up -d.`); return;
   }
-  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup/upgrade --state STATE --output BACKUP --key-file KEY | restore --state NEW_STATE --input BACKUP --key-file KEY [--port PORT] [--smtp-bind SERVER_IPV4] [--volume-dir DIRECTORY]');
+  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup --state STATE --output BACKUP --key-file KEY | upgrade --state STATE --output BACKUP --key-file KEY [--source NEW_SOURCE] [--link STABLE_LINK] [--keep 3] | verify-backup --input BACKUP --key-file KEY | prune-recovery [--keep 3] [--backups DIR] | restore --state NEW_STATE --input BACKUP --key-file KEY [--rebuild-missing-images] [--port PORT] [--smtp-bind SERVER_IPV4] [--volume-dir DIRECTORY]');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) main().catch((error) => { console.error(error.message); process.exitCode = 1; });

@@ -34,7 +34,7 @@ const smtpTransport = secrets.SMTP_RELAY_PASSWORD ? createStalwartTransport({ po
 if (!smtpTransport) console.warn('Transactional SMTP secret missing; invitations and resets cannot be sent');
 const emailSender = smtpTransport ? createSmtpEmailSender({ transport: smtpTransport, domain: installation.domain,
   allowedRecipientDomains: installation.mode === 'isolated-local-test' ? [installation.domain] : undefined }) : undefined;
-const platform = createPlatform({ directory: join(state, 'native'), migrations: process.env.PGMAILCRYP_MIGRATIONS ?? join(workspace, 'drizzle'), secrets, variables, emailSender });
+const platform = createPlatform({ directory: join(state, 'native'), migrations: process.env.PGMAILCRYP_MIGRATIONS ?? join(workspace, 'drizzle'), secrets, variables, emailSender, bundled: !!installation.mode });
 Object.defineProperty(globalThis, Symbol.for('pgmailcryp.platform'), { value: () => platform.requestPlatform() });
 const { jobHandlers } = await import('../dist/jobs.mjs');
 const handlers = jobHandlers(platform.env);
@@ -43,6 +43,24 @@ let draining = false, sweeping = false;
 const active = new Set();
 const track = (promise) => { const task = Promise.resolve(promise).catch(() => { console.error('Native maintenance task failed; durable jobs retained'); }).finally(() => active.delete(task)); active.add(task); };
 const jobs = setInterval(() => { if (draining) return; draining = true; track((async () => { try { await platform.outbound.drain(handlers.outbound); await platform.inbound.drain(handlers.inbound); await platform.webhook.drain(handlers.webhook); } finally { draining = false; } })()); }, 1000);
+// WKD: rewrite the public-key tree when a key is published, rotated or revoked.
+let wkdSeen = null, exporting = false;
+const wkdRoot = join(state, 'wkd');
+const exportWkd = () => {
+  if (!installation.wkd?.enabled || exporting) return;
+  exporting = true;
+  track((async () => {
+    try {
+      const version = await handlers.wkdVersion();
+      if (version === wkdSeen) return;
+      const { publishTree } = await import('../../../infra/server/wkd.mjs');
+      await publishTree(wkdRoot, await handlers.wkdFiles(installation.domain));
+      wkdSeen = version;
+    } finally { exporting = false; }
+  })());
+};
+exportWkd();
+const wkdTimer = setInterval(exportWkd, 30_000);
 const cron = setInterval(() => { if (sweeping) return; sweeping = true; track(Promise.resolve().then(handlers.sweep).finally(() => { sweeping = false; })); }, 30_000);
 const listeners = createListeners(handler, { tls, webAccess: installation.webAccess, hsts: installation.tls?.mode === 'provided', trustLoopbackProxy: process.env.PGMAILCRYP_TRUST_LOOPBACK_PROXY === '1' });
 listeners.http.listen(Number(process.env.PORT ?? 8787), process.env.HOST ?? '127.0.0.1', () => console.log('PgMailCryP internal HTTP ready'));
@@ -58,7 +76,7 @@ if (listeners.onion) {
 let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   if (stopping) return; stopping = true;
-  clearInterval(jobs); clearInterval(cron);
+  clearInterval(jobs); clearInterval(cron); clearInterval(wkdTimer);
   const deadline = setTimeout(() => process.exit(1), 25_000); deadline.unref();
   Promise.all(listeners.all.map((server) => new Promise((accept) => { server.close(accept); server.closeIdleConnections(); }))).then(async () => { await Promise.allSettled([...active]); await platform.close(); smtpTransport?.close(); clearTimeout(deadline); });
 });

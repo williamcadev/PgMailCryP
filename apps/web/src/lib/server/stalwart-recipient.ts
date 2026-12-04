@@ -57,6 +57,8 @@ export async function handleStalwartRecipient(request: Request, options: {
     // Recheck current domain state even when resolver routing facts are cached.
     if (org?.status !== 'active' || org.domain !== options.domain || !box?.isActive || !box.isPersonal || box.isService) return reject();
     if (!key) return reject(true);
+    // A revoked key without successor: the mailbox no longer receives mail.
+    if (key.revokedAt) return reject();
     const certificate = await readRecipientKey(key.publicKeyArmored);
     if (certificate.getFingerprint().toUpperCase() !== key.fingerprint) return reject(true);
     return Response.json({ action: 'accept' }, { headers: { 'cache-control': 'no-store' } });

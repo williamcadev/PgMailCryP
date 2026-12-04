@@ -31,6 +31,8 @@ export async function storePgpIncoming(
     where: eq(schema.mailboxPgpKey.mailboxId, mailboxId),
   });
   if (!row) return false;
+  // Never fall back to another pipeline for a mailbox whose key was revoked.
+  if (row.revokedAt) throw new Error("OpenPGP key revoked");
   const box = await db.query.mailbox.findFirst({ where: eq(schema.mailbox.id, mailboxId) });
   if (!box?.isPersonal || !box.isActive || box.isService) throw new Error("Invalid OpenPGP mailbox");
   const key = await readRecipientKey(row.publicKeyArmored);

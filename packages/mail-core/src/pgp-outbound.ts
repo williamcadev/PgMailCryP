@@ -4,6 +4,7 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '@doota/db/schema';
 import { buildPgpWire, pgpAddress, pgpRecipients, validatePgpCiphertext } from './pgp-wire';
 import { resolveRecipient } from './resolver';
+import { autocryptHeader } from './autocrypt';
 import { routingForHost } from '@doota/db/org-domains';
 import { blockedRecipients } from './send-scope';
 import { storePgpIncoming } from './pgp';
@@ -39,7 +40,7 @@ export async function enqueuePgpSend(db: Db, env: PgpOutboundEnv, input: {
   const from = pgpAddress(input.from);
   const recipients = pgpRecipients([...input.to, ...input.cc, ...input.bcc]);
   await validatePgpCiphertext(input.ciphertext);
-  const wire = (date: Date) => buildPgpWire({ from, to: input.to, cc: input.cc, ciphertext: input.ciphertext, messageId: `<${input.id}@${from.split('@')[1]}>`, date });
+  const wire = (date: Date, autocrypt?: string | null) => buildPgpWire({ from, to: input.to, cc: input.cc, ciphertext: input.ciphertext, messageId: `<${input.id}@${from.split('@')[1]}>`, date, autocrypt });
   // Include BCC envelope in idempotency binding without putting it into MIME.
   // The binding uses a fixed date: a same-ID retry must match the first request.
   const requestHash = await pgpHash(new TextEncoder().encode(JSON.stringify({ from, recipients, raw: base64(wire(new Date(0))) })));
@@ -47,7 +48,12 @@ export async function enqueuePgpSend(db: Db, env: PgpOutboundEnv, input: {
   if (row && (row.mailboxId !== input.mailboxId || row.userId !== input.userId || row.requestHash !== requestHash)) throw new Error('SUBMISSION_CONFLICT');
   if (!row) {
     const r2Key = `pgp-outbox/${input.mailboxId}/${input.id}/${requestHash}`;
-    await env.MAIL_RAW.put(r2Key, wire(new Date()), { httpMetadata: { contentType: 'application/octet-stream' } });
+    // Autocrypt lets external correspondents learn the published key. It is
+    // left out of the idempotency hash: a key rotation between two retries of
+    // the same submission must not turn them into a conflict.
+    const key = await db.query.mailboxPgpKey.findFirst({ where: eq(schema.mailboxPgpKey.mailboxId, input.mailboxId) });
+    const autocrypt = key && !key.revokedAt ? await autocryptHeader(key.publicKeyArmored, from).catch(() => null) : null;
+    await env.MAIL_RAW.put(r2Key, wire(new Date(), autocrypt), { httpMetadata: { contentType: 'application/octet-stream' } });
     // Unique IDs and immutable blob paths also fence concurrent, differing requests.
     await db.insert(schema.pgpOutboxMessage).values({ id: input.id, mailboxId: input.mailboxId, userId: input.userId, fromAddress: from, r2Key, requestHash, envelopeRecipients: JSON.stringify(recipients) }).onConflictDoNothing();
     row = await db.query.pgpOutboxMessage.findFirst({ where: eq(schema.pgpOutboxMessage.id, input.id) });

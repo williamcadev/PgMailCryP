@@ -43,16 +43,19 @@ export function rfc5322Date(date: Date): string {
   return `${day}, ${two(date.getUTCDate())} ${month} ${date.getUTCFullYear()} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())} +0000`;
 }
 
-export function buildPgpWire(input: { from: string; to: string[]; cc?: string[]; messageId: string; ciphertext: string; date?: Date }): Uint8Array {
+/** `autocrypt`: a value from autocryptHeader (public key only, folded). */
+export function buildPgpWire(input: { from: string; to: string[]; cc?: string[]; messageId: string; ciphertext: string; date?: Date; autocrypt?: string | null }): Uint8Array {
   const from = pgpAddress(input.from);
   const to = input.to.map(pgpAddress);
   const cc = (input.cc ?? []).map(pgpAddress);
   if (!/^<[a-zA-Z0-9._-]+@[a-zA-Z0-9.-]+>$/.test(input.messageId)) throw new Error('Invalid Message-ID');
+  if (input.autocrypt && !/^addr=[^;\r\n]+; prefer-encrypt=mutual; keydata=(?:\r\n [A-Za-z0-9+/=]{1,76})+$/.test(input.autocrypt)) throw new Error('Invalid Autocrypt header');
   const boundary = `pgmailcryp-${input.messageId.slice(1, input.messageId.indexOf('@')).slice(0, 80)}`;
   return new TextEncoder().encode([
     `From: ${from}`, `To: ${to.length ? to.join(',\r\n ') : 'undisclosed-recipients:;'}`,
     ...(cc.length ? [`Cc: ${cc.join(',\r\n ')}`] : []),
     'Subject: Message OpenPGP', `Date: ${rfc5322Date(input.date ?? new Date())}`, `Message-ID: ${input.messageId}`,
+    ...(input.autocrypt ? [`Autocrypt: ${input.autocrypt}`] : []),
     'MIME-Version: 1.0', `Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="${boundary}"`, '',
     `--${boundary}`, 'Content-Type: application/pgp-encrypted', '', 'Version: 1',
     `--${boundary}`, 'Content-Type: application/octet-stream; name="encrypted.asc"',

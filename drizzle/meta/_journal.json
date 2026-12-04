@@ -435,6 +435,13 @@
       "when": 1796301094432,
       "tag": "0061_pgp_contact_book",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1796325234523,
+      "tag": "0062_pgp_key_lifecycle",
+      "breakpoints": true
     }
   ]
 }

@@ -4,8 +4,10 @@
   import { goto } from '$app/navigation';
   import Logo from '$lib/components/Logo.svelte';
   import { completeAccountRemote, reserveAccountRemote } from '$lib/rpc/setup.remote';
-  import { keepSignedInKey, signInWithKey, signText } from '$lib/client/pgp-auth';
+  import { confirmAfterSignIn, keepSignedInKey, signInWithKey, signText } from '$lib/client/pgp-auth';
   import { accountStatement } from '$lib/shared/pgp-proof';
+  import { downloadText, NEW_KEY_TYPE, protectKey, revocationCertificate } from '$lib/client/pgp-keyring';
+  import BackupTest from '$lib/components/account/backup-test.svelte';
   import AccountCreated from './account-created.svelte';
 
   // One page for the administrator (setup token) and self-registration. No
@@ -30,8 +32,9 @@
     try {
       const reserved = await reserveAccountRemote(token ? { name, setupToken: token } : { name, invitation });
       if (!reserved.success) { message = reserved.message; return; }
-      const { privateKey } = await openpgp.generateKey({ type: 'curve25519', userIDs: [{ email: reserved.address }], format: 'object' });
-      const armored = (await openpgp.encryptKey({ privateKey, passphrase })).armor();
+      const { privateKey } = await openpgp.generateKey({ ...NEW_KEY_TYPE, userIDs: [{ email: reserved.address }], format: 'object' });
+      // Argon2: a stolen backup file resists offline guessing far longer.
+      const armored = (await protectKey(privateKey, passphrase)).armor();
       const fingerprint = privateKey.getFingerprint().toUpperCase();
       const signature = await signText(privateKey, accountStatement({ origin: window.location.origin, account: reserved.address, fingerprint, challenge: reserved.challenge }));
       pending = { reservation: reserved.reservation, accountId: reserved.accountId, address: reserved.address, key: privateKey, armored, publicKeyArmored: privateKey.toPublic().armor(), signature };
@@ -51,6 +54,11 @@
     downloaded = true;
   }
 
+  async function downloadRevocation() {
+    if (!pending) return;
+    downloadText(`pgmailcryp-${pending.accountId}-certificat-revocation.asc`, await revocationCertificate(pending.key));
+  }
+
   async function finish() {
     if (!pending || !downloaded || !saved) return;
     busy = true; message = '';
@@ -61,7 +69,8 @@
       // failure here only means signing in again: the account exists.
       try {
         await signInWithKey(pending.address, pending.key);
-        await keepSignedInKey({ key: pending.key, armored: pending.armored });
+        await keepSignedInKey({ key: pending.key, armored: pending.armored, retired: [], retiredKeys: [] });
+        await confirmAfterSignIn({ key: pending.key, armored: pending.armored, retired: [], retiredKeys: [] });
       } catch { /* the identifier is shown below either way */ }
       created = { accountId: pending.accountId, address: pending.address };
       step = 'done';
@@ -94,6 +103,13 @@
       <p>Ta clé privée est le seul moyen d’entrer dans ta boîte et de lire tes messages. Personne, pas même l’administrateur, ne peut la recréer.</p>
       <p class="text-sm text-muted-foreground">Le fichier est chiffré par ta phrase de passe. Range-le hors de cet appareil (clé USB, gestionnaire de mots de passe).{tor ? ' Tor Browser efface tout à la fermeture : sans ce fichier, tu ne pourras plus te connecter.' : ''}</p>
       <button type="button" class="w-fit rounded-md border px-4 py-2" onclick={download}>{downloaded ? 'Télécharger à nouveau' : 'Télécharger la sauvegarde chiffrée'}</button>
+      <details class="rounded-lg border p-3" open={downloaded}>
+        <summary class="cursor-pointer text-sm font-medium">Tester le fichier téléchargé (recommandé)</summary>
+        <p class="my-2 text-sm text-muted-foreground">Choisis le fichier rangé et tape ta phrase de passe : tu sauras qu’il s’ouvre vraiment. Rien n’est envoyé.</p>
+        <BackupTest fingerprint={pending.key.getFingerprint().toUpperCase()} publicKeyArmored={pending.publicKeyArmored} />
+      </details>
+      <button type="button" class="w-fit rounded-md border px-4 py-2 text-sm" onclick={downloadRevocation}>Télécharger aussi le certificat de révocation</button>
+      <p class="text-xs text-muted-foreground">Il permet de retirer ta clé si tu la perds ou si on te la vole. Range-le à part du fichier de clé.</p>
       <label class="flex items-start gap-2"><input type="checkbox" bind:checked={saved} disabled={!downloaded} /> J’ai rangé ce fichier en lieu sûr et je connais ma phrase de passe.</label>
       {#if message}<p role="alert" class="text-sm text-destructive">{message}</p>{/if}
       <button type="button" class="rounded-md bg-primary px-4 py-3 text-primary-foreground disabled:opacity-50" disabled={busy || !downloaded || !saved} onclick={finish}>{busy ? 'Création en cours…' : 'Créer mon compte et ma boîte'}</button>

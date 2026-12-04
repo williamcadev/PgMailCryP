@@ -9,6 +9,7 @@
 	import { tick } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { authClient } from '$lib/client/auth-client';
+	import { withStepUp } from '$lib/client/step-up.svelte';
 	import { toast } from 'svelte-sonner';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -124,7 +125,7 @@
 		e.preventDefault();
 		totpLoading = true;
 		const issuer = `PgMailCryP: ${email}`;
-		const { data: res, error } = await authClient.twoFactor.enable({ ...(hasPassword ? { password: totpPassword } : {}), issuer });
+		const { data: res, error } = await withStepUp(() => authClient.twoFactor.enable({ ...(hasPassword ? { password: totpPassword } : {}), issuer }));
 		totpLoading = false;
 		if (error) {
 			toast.error(error.message ?? 'Could not start 2FA enrollment.');
@@ -176,7 +177,7 @@
 	async function regenerateBackupCodes(e: SubmitEvent) {
 		e.preventDefault();
 		regenLoading = true;
-		const { data: res, error } = await authClient.twoFactor.generateBackupCodes(hasPassword ? { password: regenPassword } : {});
+		const { data: res, error } = await withStepUp(() => authClient.twoFactor.generateBackupCodes(hasPassword ? { password: regenPassword } : {}));
 		regenLoading = false;
 		if (error) {
 			toast.error(error.message ?? 'Could not regenerate backup codes.');

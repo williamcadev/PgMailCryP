@@ -6,6 +6,7 @@ import { importKey, putEncryptedBlob } from "./crypto";
 import { log } from "./log";
 import { decodeStalwartWebhook, ingressAuthorized, MAX_INGRESS_BYTES } from "./ingress";
 import { storePgpIncoming } from "./pgp";
+import { parseDeliveryReport, recordDeliveryReport } from "./delivery-report";
 import PostalMime from "postal-mime";
 
 /**
@@ -106,6 +107,19 @@ export async function handleEmail(
   // absent) and store it. Inbound emails are small; buffering keeps the key
   // stable for idempotent R2 writes.
   const rawBuf = await new Response(message.raw).arrayBuffer();
+  // A delivery report for one of this server's submissions is recorded on the
+  // outbox and dropped: its plaintext is never stored.
+  if (!message.from || message.from === "<>") {
+    const text = new TextDecoder("latin1").decode(rawBuf);
+    const split = /\r?\n\r?\n/.exec(text);
+    const head = split ? text.slice(0, split.index) : text;
+    const headers = head.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/).flatMap((line) => {
+      const at = line.indexOf(":");
+      return at > 0 ? [[line.slice(0, at).trim(), line.slice(at + 1).trim()] as [string, string]] : [];
+    });
+    const report = parseDeliveryReport(headers, split ? text.slice(split.index + split[0].length) : "");
+    if (report && await recordDeliveryReport(db, report, [message.to])) return;
+  }
   if (await storePgpIncoming(db, env.MAIL_RAW, resolved.mailboxId, rawBuf)) return;
   const messageIdHeader = message.headers.get("message-id");
   // CF stamps Authentication-Results on the forwarded message — authoritative

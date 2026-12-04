@@ -9,6 +9,7 @@
   import { contacts as contactBook, loadContacts } from '$lib/client/pgp-contacts.svelte';
   import { bytesBase64, base64Bytes, decryptPgpDraft, encryptPgpDraft, type PgpAttachment, type PgpCompose } from '$lib/client/pgp-compose';
   import { decryptPgpMime, readPgpMime } from '$lib/client/pgp-inbox';
+  import { protectKey } from '$lib/client/pgp-keyring';
   import { loadDeviceKey, saveDeviceKey, localPgpDrafts, saveLocalPgpDraft, removeLocalPgpDraft, type DevicePgpKey, type LocalPgpDraft } from '$lib/client/pgp-local';
   import { MAX_PGP_ATTACHMENT_BYTES } from '@doota/mail-core/pgp-wire';
   import type { PageProps } from './$types';
@@ -139,8 +140,8 @@
     if (!box || passphrase.length < 12) { error = 'Choisis une boîte et une phrase de passe de 12 caractères minimum.'; return; }
     busy = true; error = '';
     try {
-      const pair = await openpgp.generateKey({ type: 'curve25519', userIDs: [{ email: box.address }], passphrase });
-      await acceptKey(pair.privateKey);
+      const pair = await openpgp.generateKey({ type: 'curve25519', userIDs: [{ email: box.address }], format: 'object' });
+      await acceptKey((await protectKey(pair.privateKey, passphrase)).armor());
     } catch (cause) { fail(cause); } finally { busy = false; }
   }
   async function importKey(event: Event) {
@@ -151,7 +152,7 @@
       if (file.size > 100_000 || passphrase.length < 12) throw new Error('Clé trop volumineuse ou phrase de passe trop courte.');
       const key = await openpgp.readPrivateKey({ armoredKey: await file.text() });
       const plain = key.isDecrypted() ? key : await openpgp.decryptKey({ privateKey: key, passphrase });
-      await acceptKey((await openpgp.encryptKey({ privateKey: plain, passphrase })).armor());
+      await acceptKey((await protectKey(plain, passphrase)).armor());
     } catch (cause) { fail(cause); } finally { busy = false; input.value = ''; }
   }
   async function importLegacy() {
@@ -164,7 +165,7 @@
   async function unlock() {
     if (!deviceKey) return;
     busy = true; error = '';
-    try { pgpKeys.set(data.user.id, mailboxId, await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: deviceKey.privateKeyArmored }), passphrase })); status = 'Clé ouverte uniquement dans cet onglet.'; }
+    try { await pgpKeys.unlock(data.user.id, mailboxId, deviceKey, passphrase); status = 'Clé ouverte uniquement dans cet onglet.'; }
     catch { error = 'Phrase de passe incorrecte ou clé invalide.'; }
     finally { passphrase = ''; busy = false; }
   }
@@ -229,7 +230,8 @@
       const url = kind === 'inbox' ? `/api/pgp/${mailboxId}/${id}` : `/api/pgp/${mailboxId}/objects/sent/${id}`;
       const response = await fetch(url, { cache: 'no-store' }); if (!response.ok) throw new Error(`Lecture impossible (${response.status}).`);
       const options = { contacts: [...contacts, { address: box.address, fingerprint: unlocked.getFingerprint().toUpperCase(), publicKeyArmored: unlocked.toPublic().armor() }] };
-      const result = kind === 'inbox' ? await decryptPgpMime(await response.text(), unlocked, options) : await readPgpMime(new Uint8Array(await response.arrayBuffer()), unlocked, options);
+      const keys = pgpKeys.all(data.user.id, mailboxId);
+      const result = kind === 'inbox' ? await decryptPgpMime(await response.text(), keys, options) : await readPgpMime(new Uint8Array(await response.arrayBuffer()), keys, options);
       if (version === epoch) received = result;
     } catch (cause) { if (version === epoch) fail(cause); } finally { busy = false; }
   }

@@ -2166,7 +2166,7 @@
      tall content (e.g. the mail-view card stack) push the region past its height
      into the outer scroller, shifting the header and un-pinning the reply bar. -->
 {#if activeMailbox?.isPersonal && mailboxId}
-	{#key mailboxId}<PgpMailboxView {mailboxId} address={activeMailbox.address} folder={placement} />{/key}
+	{#key mailboxId}<PgpMailboxView {mailboxId} address={activeMailbox.address} displayName={activeMailbox.displayName ?? null} folder={placement} />{/key}
 {:else}
 <div class="@container flex h-full min-h-0 overflow-hidden" bind:clientWidth={regionW}>
 	<!-- List pane -->

@@ -82,7 +82,7 @@ export function internetOutboundPlan(input) {
   const profile = validateInternetProfile(input);
   const relay = profile.outbound.relay;
   return {
-    route: relay ? { '@type': 'Relay', name: 'pgmailcryp-internet', host: relay.host, port: relay.port, protocol: 'smtp', implicitTls: relay.tls === 'implicit', allowInvalidCerts: false, authUsername: relay.username, authSecret: { '@type': 'File', filePath: relay.passwordFile } } : { '@type': 'Mx', name: 'pgmailcryp-internet', maxMxHosts: 5, maxMultihomed: 2, ipLookupStrategy: profile.publicIPv6 ? 'v4ThenV6' : 'v4Only' },
+    route: relay ? { '@type': 'Relay', name: 'pgmailcryp-internet', host: relay.host, port: relay.port, protocol: 'smtp', implicitTls: relay.tls === 'implicit', allowInvalidCerts: false, auth: { '@type': 'Basic', username: relay.username, secret: { '@type': 'File', filePath: relay.passwordFile } } } : { '@type': 'Mx', name: 'pgmailcryp-internet', maxMxHosts: 5, maxMultihomed: 2, ipLookupStrategy: profile.publicIPv6 ? 'v4ThenV6' : 'v4Only' },
     tlsStrategy: { name: 'pgmailcryp-internet', startTls: 'require', dane: relay ? 'disable' : 'optional', mtaSts: relay ? 'disable' : 'optional', allowInvalidCerts: false },
     strategy: { route: { match: { '0': { if: `rcpt_domain == '${profile.domain}'`, then: "'pgmailcryp-ingress'" } }, else: "'pgmailcryp-internet'" }, tls: { match: { '0': { if: `rcpt_domain == '${profile.domain}'`, then: "'pgmailcryp-loopback'" } }, else: "'pgmailcryp-internet'" } },
     signing: { dkimSignDomain: { match: { '0': { if: `sender_domain == '${profile.domain}' && !is_empty(authenticated_as)`, then: 'sender_domain' } }, else: 'false' } },

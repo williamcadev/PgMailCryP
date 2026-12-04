@@ -39,8 +39,9 @@ function mimePartBody(part: Uint8Array): Uint8Array {
 }
 
 /** Recursively unwrap PGP/MIME; never treat a random .asc attachment as the body. */
-export async function readPgpMime(raw: Uint8Array, key: openpgp.PrivateKey, options: PgpReadOptions = {}) {
-  if (!key.isDecrypted()) throw new Error('Déverrouille la clé privée sur cet appareil.');
+export async function readPgpMime(raw: Uint8Array, decryption: openpgp.PrivateKey | openpgp.PrivateKey[], options: PgpReadOptions = {}) {
+  const key = Array.isArray(decryption) ? decryption : [decryption];
+  if (!key.length || key.some((item) => !item.isDecrypted())) throw new Error('Déverrouille la clé privée sur cet appareil.');
   const originalRaw = raw;
   const keys = await verificationKeys(options);
   const signatures: SignatureEvidence[] = [];
@@ -84,8 +85,9 @@ export async function readPgpMime(raw: Uint8Array, key: openpgp.PrivateKey, opti
 }
 
 /** The first layer is the at-rest envelope; it is not evidence of sender encryption. */
-export async function decryptPgpMime(armoredMessage: string, key: openpgp.PrivateKey, options: PgpReadOptions = {}) {
-  if (!key.isDecrypted()) throw new Error('Déverrouille la clé privée sur cet appareil.');
+export async function decryptPgpMime(armoredMessage: string, decryption: openpgp.PrivateKey | openpgp.PrivateKey[], options: PgpReadOptions = {}) {
+  const key = Array.isArray(decryption) ? decryption : [decryption];
+  if (!key.length || key.some((item) => !item.isDecrypted())) throw new Error('Déverrouille la clé privée sur cet appareil.');
   const result = await openpgp.decrypt({ message: await openpgp.readMessage({ armoredMessage: armoredMessage }), decryptionKeys: key, format: 'binary', config: { maxDecompressedMessageSize: MAX_PGP_WIRE_BYTES } });
   return readPgpMime(new Uint8Array(result.data), key, options);
 }

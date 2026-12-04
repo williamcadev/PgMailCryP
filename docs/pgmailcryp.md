@@ -57,8 +57,9 @@ d’effacement physique de la mémoire JavaScript. L’ancienne clé de l’atel
 Les accès aux clés, listes et objets vérifient directement D1 : boîte personnelle
 active, non service, droit non restreint. Écrire/publier/envoyer exige `canSend` et
 un domaine actif. Le consumer recontrôle les droits avant la livraison. Les
-boîtes partagées sont exclues. Remplacer une empreinte déjà publiée est bloqué,
-y compris sous concurrence ; rotation et récupération restent à concevoir.
+boîtes partagées sont exclues. Une empreinte publiée ne change que par les
+actions de *Sécurité → Ma clé OpenPGP*, signées par la clé (voir plus bas),
+avec un contrôle de concurrence sur l’empreinte.
 Les certificats privés, multiples, expirés, révoqués ou inutilisables sont refusés
 à la publication. Un certificat expirant après activation provoque un échec
 réessayable, sans repli en clair.
@@ -70,6 +71,55 @@ Browser dès que la clé est ouverte, et une copie serveur non signée par cette
 clé est ignorée. Les adresses du serveur à qui la boîte a déjà écrit sont
 proposées, mais ne deviennent des contacts qu’après comparaison de l’empreinte
 par un autre canal.
+
+### Cycle de vie de la clé du compte
+
+Les clés créées (compte, remplacement, sous-clé de rotation) sont Ed25519 et
+Curve25519 dans l’encodage v4 que lisent tous les clients OpenPGP actuels
+(algorithmes 22 et 18). Les algorithmes RFC 9580 (27 et 25) sont refusés par
+GnuPG 2.2 à 2.4 : un correspondant ne pourrait pas chiffrer vers la clé
+trouvée par WKD ou Autocrypt. Une clé de compte plus ancienne dans ce format se
+remplace depuis la page Sécurité.
+
+Tout se fait dans l’onglet, avec la phrase de passe ; le serveur ne reçoit que
+des clés publiques et des signatures sur un défi à usage unique lié à
+l’origine, au compte et au type de changement.
+
+- **Protection :** les copies de l’appareil et les sauvegardes utilisent
+  Argon2id (256 Mio, 3 passes) au lieu de l’ancienne dérivation itérée ; une
+  copie ancienne est signalée et repasse à Argon2 à la sauvegarde suivante.
+  GnuPG 2.4 et antérieurs ne lisent pas ce format ; le webmail, si.
+- **Tester ma sauvegarde :** ouvre le fichier choisi localement, vérifie
+  l’empreinte publiée, la phrase de passe et la présence de la sous-clé de
+  chiffrement actuelle (une sauvegarde d’avant une rotation est signalée).
+- **Rotation :** nouvelle sous-clé de chiffrement, l’ancienne est révoquée mais
+  gardée pour lire le courrier ancien ; l’empreinte ne change pas. Une nouvelle
+  sauvegarde est imposée.
+- **Remplacement (clé compromise) :** nouvelle clé principale signée par
+  l’ancienne et par la nouvelle, ancienne publiée révoquée ; chaque
+  correspondant doit comparer la nouvelle empreinte. L’ancienne reste dans la
+  sauvegarde, seulement pour lire le courrier ancien.
+- **Certificat de révocation :** téléchargé à la création du compte et depuis
+  *Sécurité*. « Clé perdue ou volée ? », sur la page de connexion, le publie
+  sans session ni clé : connexion et réception sont alors refusées pour cette
+  clé. Quiconque détient le certificat peut révoquer la clé : le ranger à part.
+- **Historique :** chaque clé retirée reste publiée (`mailbox_pgp_key_history`)
+  et l’annuaire WKD sert les clés révoquées comme révoquées.
+
+### Confirmation avec la clé
+
+Les comptes n’ont pas de mot de passe : désactiver ou activer le TOTP,
+régénérer les codes de secours, ajouter ou retirer une passkey, faire tourner
+ou remplacer la clé exigent une **nouvelle signature de la clé** sur un défi lié
+à la session, valable 10 minutes pour cette session seulement. La connexion par
+clé en fournit une ; sinon une fenêtre demande la phrase de passe.
+
+### Limites de tentatives derrière Tor
+
+Derrière Tor, toutes les connexions arrivent de la même adresse locale : une
+limite par adresse bloquerait tout le monde à cause d’une seule personne. Les
+limites sont donc comptées **par compte** (défis et échecs de signature, TOTP),
+avec un plafond global large par adresse contre l’épuisement.
 
 ## Courriels en clair refusés à l’arrivée
 
@@ -84,6 +134,15 @@ serveur distant réessaie. L’administrateur peut accepter les courriels en cla
 dans **Installation → Courriels reçus d’Internet** ; ils sont alors chiffrés
 pour le destinataire dès leur arrivée, mais le serveur les a vus en clair. Les
 métadonnées SMTP restent visibles dans les deux cas.
+
+**Avis de non-remise.** Un serveur distant qui a accepté un message puis échoue
+à le livrer répond par un rapport en clair de l’expéditeur nul (RFC 3464). Un
+tel rapport n’est pris en compte que s’il cite le Message-ID d’un envoi de ce
+serveur (`<uuid@domaine>`) et s’il est adressé à l’expéditeur de cet envoi :
+l’action (`failed`, `delayed`) et le code d’état (`5.1.1`…) sont inscrits sur
+le destinataire concerné (« refusé par le serveur du destinataire (5.1.1) »),
+puis le rapport est **écarté** sans être stocké. Tout autre courriel en clair
+reste refusé par `550`.
 
 ## Stockage et métadonnées
 
@@ -215,7 +274,11 @@ Il n’y a ni adresse externe ni mot de passe : le serveur réserve un identifia
 tiré au hasard, le navigateur génère la clé OpenPGP de `<id>@<domaine>`, impose
 le téléchargement de sa sauvegarde chiffrée, puis signe le défi de réservation.
 Le compte n’est créé qu’avec cette clé publique vérifiée ; la connexion suivante
-signe un nouveau défi avec la même clé. Le parcours impose ensuite TOTP et une
+signe un nouveau défi avec la même clé. Un mot de passe enregistré avant la connexion par
+clé (ancienne installation) est effacé au démarrage du serveur natif, avec
+`secure_delete` : les pages libérées du fichier SQLite sont réécrites. Les
+sauvegardes plus anciennes le contiennent encore jusqu’à leur rotation.
+Le parcours impose ensuite TOTP et une
 passkey (hors Tor), sans contourner les contrôles existants. L’import historique en clair n’est pas proposé pendant ce démarrage.
 
 Après cette protection, `/admin/installation` affiche le routage local, l’état du

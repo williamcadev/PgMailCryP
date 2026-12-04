@@ -7,6 +7,8 @@
 	import TwoFactorCard from '$lib/components/account/two-factor-card.svelte';
 	import PasskeyCard from '$lib/components/account/passkey-card.svelte';
 	import DevicesCard from '$lib/components/account/devices-card.svelte';
+	import OpenPgpKeyCard from '$lib/components/account/openpgp-key-card.svelte';
+	import ClientIntegrityNote from '$lib/components/account/client-integrity.svelte';
 	import ChangePasswordDialog from '$lib/components/account/change-password-dialog.svelte';
 
 	let { data } = $props();
@@ -34,6 +36,13 @@
 	</Card.Card>
 	{/if}
 
+	{#if data.bundled}
+		<OpenPgpKeyCard />
+		<Card.Card class="lg:col-span-2">
+			<Card.CardHeader><Card.CardTitle>Code du webmail</Card.CardTitle><Card.CardDescription>Ta clé s’ouvre dans ce code, servi par le serveur : vérifie qu’il est bien celui publié.</Card.CardDescription></Card.CardHeader>
+			<Card.CardContent><ClientIntegrityNote /></Card.CardContent>
+		</Card.Card>
+	{/if}
 	<PasskeyCard passkeys={data.passkeys} />
 	<TwoFactorCard enabled={data.user.twoFactorEnabled} email={data.user.email} />
 	<DevicesCard />

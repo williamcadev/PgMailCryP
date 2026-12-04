@@ -4,6 +4,7 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1';
 import * as schema from '@doota/db/schema';
 import { ingressAuthorized, MAX_INGRESS_BYTES } from '@doota/mail-core/ingress';
 import { inboundPlaintextPolicy, isPgpMimeMessage } from '@doota/mail-core/inbound-policy';
+import { parseDeliveryReport, recordDeliveryReport } from '@doota/mail-core/delivery-report';
 
 const MAX_HOOK_BYTES = Math.ceil(MAX_INGRESS_BYTES * 1.4) + 256 * 1024;
 const json = (body: unknown) => Response.json(body, { headers: { 'cache-control': 'no-store' } });
@@ -12,7 +13,9 @@ const reply = (status: number, enhanced_status: string, message: string) => json
 /**
  * Stalwart MTA Hook v1, DATA stage on the public port only. Refuses, inside the
  * SMTP transaction, any message that is not PGP/MIME encrypted, unless the
- * administrator accepts plaintext. Reads the message only to decide; never
+ * administrator accepts plaintext. The one exception is a delivery report
+ * (null sender) about a message this server sent: its status is recorded on
+ * the outbox and the report is discarded. Reads the message only to decide; never
  * stores or logs it. Ordinary HTTP errors become temporary SMTP failures.
  */
 export async function handleStalwartContent(request: Request, options: {
@@ -21,7 +24,7 @@ export async function handleStalwartContent(request: Request, options: {
   if (!options.token || !options.domain) return new Response('Content policy unavailable', { status: 503 });
   if (!ingressAuthorized(request, options.token)) return new Response('Unauthorized', { status: 401 });
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
-  let headers: [string, string][], body: string;
+  let headers: [string, string][], body: string, sender: string | null, recipients: string[];
   try {
     const reader = request.body?.getReader();
     if (!reader) return new Response('Missing payload', { status: 400 });
@@ -44,10 +47,19 @@ export async function handleStalwartContent(request: Request, options: {
       return new Response('Invalid content hook payload', { status: 400 });
     }
     headers = message.headers; body = message.contents;
+    const envelope = payload.envelope;
+    sender = typeof envelope?.from?.address === 'string' ? envelope.from.address : null;
+    recipients = Array.isArray(envelope?.to) ? envelope.to.map((item: { address?: unknown }) => item?.address).filter((item: unknown): item is string => typeof item === 'string').slice(0, 100) : [];
   } catch { return new Response('Invalid content hook payload', { status: 400 }); }
   try {
     const org = await options.db.query.organization.findFirst({ where: eq(schema.organization.domain, options.domain), columns: { metadata: true } });
     if (inboundPlaintextPolicy(org?.metadata) === 'accept' || isPgpMimeMessage(headers, body)) return json({ action: 'accept' });
+    // A failure report for one of our own submissions, from the null sender:
+    // record its status on the outbox, then discard it (never stored).
+    if (sender === '') {
+      const report = parseDeliveryReport(headers, body);
+      if (report && await recordDeliveryReport(options.db, report, recipients)) return json({ action: 'discard' });
+    }
     return reply(550, '5.7.1', 'Only OpenPGP (PGP/MIME) encrypted mail is accepted here');
   } catch {
     return reply(451, '4.3.0', 'Content policy temporarily unavailable');

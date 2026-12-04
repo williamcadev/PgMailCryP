@@ -46,6 +46,13 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
   refused. Account creation generates the key in the browser for the reserved
   address, requires the encrypted backup download, and creates the account
   only with that signed public key.
+- Bundled accounts change their security settings (TOTP, backup codes,
+  passkeys, key rotation or replacement) only after a fresh signature with the
+  key, bound to origin, account and session (10 minutes). Keys are protected
+  with Argon2id; rotation keeps the fingerprint, replacement publishes the old
+  key revoked, and a revocation certificate retires a lost key without a
+  session. Sign-in attempt limits count per account, because Tor gives every
+  visitor the same address.
 - Elevated accounts require the key signature, TOTP and a passkey. Only Tor
   mode, where Tor Browser disables passkeys, accepts key and TOTP without a
   passkey; TOTP stays mandatory. Tor Browser erases device storage on exit, so
@@ -53,7 +60,21 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
 - Incoming Internet mail that is not PGP/MIME encrypted is refused with 550
   inside the SMTP transaction (Stalwart DATA hook), never accepted then
   bounced. An administrator may accept plaintext explicitly (organization
-  setting, default refuse); this installation refuses it.
+  setting, default refuse); this installation refuses it. The one exception:
+  a null-sender delivery report (RFC 3464) naming one of this server's own
+  submissions and addressed to its sender is recorded as a status code on that
+  recipient, then discarded, never stored.
+- External correspondents find mailbox keys through an Autocrypt header on
+  sent mail and, when enabled, a WKD listener (openpgpkey.<domain>, port 443
+  forwarded by the VPS tunnel or the router) that serves static public keys
+  only, read-only, from a separate container. It is not the webmail and not an
+  HTTP proxy to the application. It is off unless the administrator enables it
+  (`wkd.mjs enable`): that publishes a public-key-only port and DNS record,
+  never a webmail one. It is not enabled on this installation.
+- The browser code carries a published SHA-256 manifest
+  (/pgmailcryp-client.json) and a strict CSP (own scripts, no eval). Present
+  the fingerprint honestly: it detects tampering only when compared with an
+  independent build.
 - Contact books (compared fingerprints) are kept on the device and on the
   server only encrypted to and signed by the mailbox key. Server-suggested
   internal correspondents are never trusted without fingerprint comparison.
@@ -74,6 +95,13 @@ also remains a trust boundary until an independently verifiable client exists.
 Keep installation domains, IPs, credentials, generated keys and user data out
 of Git. Back up existing native instances before upgrades or removal; preserve
 the exact recovery image and user-held OpenPGP key backups.
+
+Operations: `infra/server/doctor.mjs` (read-only diagnosis), the monitor timer
+(alerts from outside the vault), weekly restore tests and version checks in
+`routine.sh`, guided `offsite-setup`, and `maintenance.mjs upgrade`, which runs
+the disposable preflight installation first, then backs up, installs, checks
+and rolls back by itself on failure. Keep every image a retained backup names
+(`*.pgm.images.json`) when pruning.
 
 Validation: `pnpm check`, `pnpm test`, and explicit integration/browser tests
 against disposable installations. Node 24 and Docker are available on Lenovo;

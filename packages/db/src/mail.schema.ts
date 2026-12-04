@@ -128,7 +128,23 @@ export const mailboxPgpKey = sqliteTable("mailbox_pgp_key", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
     .notNull(),
+  /** Set when a published revocation retired this key without a successor:
+   * sign-in is refused and directories serve only the revoked key. */
+  revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
 });
+
+/** Every key a mailbox published before its current one. Public data only:
+ * kept so old signatures still verify and revocations stay discoverable. */
+export const mailboxPgpKeyHistory = sqliteTable("mailbox_pgp_key_history", {
+  id: text("id").primaryKey(),
+  mailboxId: text("mailbox_id").notNull().references(() => mailbox.id, { onDelete: "cascade" }),
+  fingerprint: text("fingerprint").notNull(),
+  publicKeyArmored: text("public_key_armored").notNull(),
+  /** rotated: same primary key, new subkeys; replaced: a new primary key
+   * followed it (the armored key carries its revocation); revoked: no successor. */
+  reason: text("reason").notNull(),
+  retiredAt: integer("retired_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => [index("mailbox_pgp_key_history_mailbox_idx").on(t.mailboxId, t.retiredAt)]);
 
 /** Isolated OpenPGP inbox: no body, subject, sender or attachment metadata. */
 export const pgpInboxMessage = sqliteTable("pgp_inbox_message", {
@@ -186,6 +202,8 @@ export const pgpOutboxRecipient = sqliteTable("pgp_outbox_recipient", {
   lastAttemptAt: integer("last_attempt_at", { mode: "timestamp_ms" }),
   nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }),
   errorCode: text("error_code"),
+  /** Enhanced status from a delivery report (e.g. 5.1.1). Never its text. */
+  remoteStatus: text("remote_status"),
 }, (t) => [
   uniqueIndex("pgp_outbox_recipient_uidx").on(t.submissionId, t.address),
   index("pgp_outbox_retry_idx").on(t.status, t.nextAttemptAt),

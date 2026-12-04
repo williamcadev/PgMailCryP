@@ -3,16 +3,25 @@ import * as openpgp from 'openpgp';
 import type { PgpContact } from './pgp-compose';
 import { validatePgpCiphertext } from '@doota/mail-core/pgp-wire';
 
-export type DevicePgpKey = { privateKeyArmored: string; publicKeyArmored: string; fingerprint: string };
+/** retiredArmored: keys this mailbox used before a replacement, still needed
+ * to read older mail. Every key here is protected by the passphrase. */
+export type DevicePgpKey = { privateKeyArmored: string; publicKeyArmored: string; fingerprint: string; retiredArmored?: string[] };
 const keyName = (userId: string, mailboxId: string) => `pgmailcryp:key:${encodeURIComponent(userId)}:${encodeURIComponent(mailboxId)}`;
 export function loadDeviceKey(storage: Storage, userId: string, mailboxId: string): DevicePgpKey | null {
   const raw = storage.getItem(keyName(userId, mailboxId));
   return raw ? JSON.parse(raw) as DevicePgpKey : null;
 }
-export async function saveDeviceKey(storage: Storage, userId: string, mailboxId: string, privateKeyArmored: string): Promise<DevicePgpKey> {
-  const key = await openpgp.readPrivateKey({ armoredKey: privateKeyArmored });
+async function protectedArmor(armored: string) {
+  const key = await openpgp.readPrivateKey({ armoredKey: armored });
   if (key.getKeys().some((part) => 'isDecrypted' in part.keyPacket && part.keyPacket.isDecrypted())) throw new Error('La clé privée doit être protégée avant sauvegarde.');
-  const record = { privateKeyArmored: key.armor(), publicKeyArmored: key.toPublic().armor(), fingerprint: key.getFingerprint().toUpperCase() };
+  return key;
+}
+export async function saveDeviceKey(storage: Storage, userId: string, mailboxId: string, privateKeyArmored: string, retiredArmored?: string[]): Promise<DevicePgpKey> {
+  const key = await protectedArmor(privateKeyArmored);
+  const retired = retiredArmored ?? loadDeviceKey(storage, userId, mailboxId)?.retiredArmored ?? [];
+  for (const item of retired) await protectedArmor(item);
+  const fingerprint = key.getFingerprint().toUpperCase();
+  const record: DevicePgpKey = { privateKeyArmored: key.armor(), publicKeyArmored: key.toPublic().armor(), fingerprint, ...(retired.length ? { retiredArmored: retired } : {}) };
   storage.setItem(keyName(userId, mailboxId), JSON.stringify(record));
   return record;
 }

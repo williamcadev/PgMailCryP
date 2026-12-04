@@ -6,6 +6,7 @@
     import { ModeWatcher } from "mode-watcher";
 	import { onMount } from 'svelte';
 	import UpdateNotifier from '$lib/components/app/update-notifier.svelte';
+	import StepUpDialog from '$lib/components/account/step-up-dialog.svelte';
 
 	let { children } = $props();
 
@@ -23,7 +24,8 @@
 <!-- bottom-right: same corner as the compose panel, so send/undo toasts appear
      where the user's attention already is. -->
 <Toaster richColors closeButton position="bottom-right" />
-<ModeWatcher defaultTheme="dark" defaultMode="system" />
+<ModeWatcher defaultTheme="dark" defaultMode="system" disableHeadScriptInjection />
 <UpdateNotifier />
+<StepUpDialog />
 
 {@render children()}

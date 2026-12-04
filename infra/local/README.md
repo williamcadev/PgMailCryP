@@ -93,7 +93,7 @@ installation locale automatiquement.
 Une seule machine suffit. Compose gère les composants internes et un espace
 réseau stable, conservé lorsque l’application redémarre. Stalwart est téléchargé
 comme composant officiel distinct, sous ses propres licences (Community :
-[AGPL-3.0](https://github.com/stalwartlabs/stalwart/tree/v1.2.1/LICENSES)).
+[AGPL-3.0](https://github.com/stalwartlabs/stalwart/tree/v1.2.3/LICENSES)).
 
 Test navigateur explicite contre une installation jetable, avec deux comptes :
 

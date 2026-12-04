@@ -31,6 +31,10 @@
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import LogOutIcon from '@lucide/svelte/icons/log-out';
 	import UserPlusIcon from '@lucide/svelte/icons/user-plus';
+	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
+	import LockIcon from '@lucide/svelte/icons/lock';
+	import LockOpenIcon from '@lucide/svelte/icons/lock-open';
+	import ShieldIcon from '@lucide/svelte/icons/shield';
 	import { Spinner } from '$lib/components/ui/spinner/index.js';
 
 	let {
@@ -38,8 +42,17 @@
 		name,
 		email,
 		role,
-		image = null
-	}: { userId: string; name: string; email: string; role: string; image?: string | null } = $props();
+		image = null,
+		keyHref = null,
+		keyOpen = false,
+		adminHref = null
+	}: {
+		userId: string; name: string; email: string; role: string; image?: string | null;
+		/** The device key page of the personal mailbox, when there is one. */
+		keyHref?: string | null; keyOpen?: boolean;
+		/** The admin dashboard, for administrators only. */
+		adminHref?: string | null;
+	} = $props();
 
 	const toInitials = (fullName: string) =>
 		fullName
@@ -139,6 +152,10 @@
 		reenter();
 	}
 
+	function open(href: string) {
+		sidebar.setOpenMobile(false);
+		goto(href);
+	}
 	function toAccount() {
 		sidebar.setOpenMobile(false);
 		goto(resolve('/account'));
@@ -202,6 +219,17 @@
 				Add account
 			{/if}
 		</DropdownMenu.Item>
+		{#if keyHref}
+			<DropdownMenu.Item onSelect={() => open(keyHref)}>
+				<KeyRoundIcon class="size-4" /> Clé de l’appareil
+				{#if keyOpen}<LockOpenIcon class="text-brand ml-auto size-3.5" aria-label="Déverrouillée" />{:else}<LockIcon class="text-muted-foreground ml-auto size-3.5" aria-label="Verrouillée" />{/if}
+			</DropdownMenu.Item>
+		{/if}
+		{#if adminHref}
+			<DropdownMenu.Item onSelect={() => open(adminHref)}>
+				<ShieldIcon class="size-4" /> Administration
+			</DropdownMenu.Item>
+		{/if}
 		<DropdownMenu.Item onSelect={toAccount}>
 			<SettingsIcon class="size-4" /> Account settings
 		</DropdownMenu.Item>
