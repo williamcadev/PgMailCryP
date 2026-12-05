@@ -20,7 +20,7 @@
 </script>
 
 <form class="grid gap-2" onsubmit={run} aria-label="Tester ma sauvegarde">
-	<label class="grid gap-1 text-sm">Fichier de sauvegarde<input type="file" accept=".asc,.pgp,.gpg,.key,text/plain" required onchange={(event) => { file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; result = null; }} /></label>
+	<label class="grid gap-1 text-sm">Fichier de sauvegarde<input class="w-full min-w-0" type="file" accept=".asc,.pgp,.gpg,.key,text/plain" required onchange={(event) => { file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; result = null; }} /></label>
 	<label class="grid gap-1 text-sm">Phrase de passe<input class="rounded-md border bg-background p-2" type="password" bind:value={passphrase} required autocomplete="off" /></label>
 	<button class="w-fit rounded-md border px-3 py-2 text-sm disabled:opacity-50" type="submit" disabled={busy || !file}>{busy ? 'Ouverture du fichier…' : 'Tester ma sauvegarde'}</button>
 	{#if result}

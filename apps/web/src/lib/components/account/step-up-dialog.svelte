@@ -38,7 +38,7 @@
 		</Dialog.Header>
 		<form class="grid gap-3" onsubmit={confirm}>
 			<label class="grid gap-1 text-sm">Phrase de passe<input class="rounded-md border bg-background p-2" type="password" bind:value={passphrase} required autocomplete="off" /></label>
-			<label class="grid gap-1 text-sm">Fichier de sauvegarde (si la clé n’est pas sur cet appareil)<input type="file" accept=".asc,.pgp,.gpg,.key,text/plain" onchange={(event) => { file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }} /></label>
+			<label class="grid gap-1 text-sm">Fichier de sauvegarde (si la clé n’est pas sur cet appareil)<input class="w-full min-w-0" type="file" accept=".asc,.pgp,.gpg,.key,text/plain" onchange={(event) => { file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }} /></label>
 			{#if message}<p role="alert" class="text-destructive text-sm">{message}</p>{/if}
 			<Dialog.Footer>
 				<Button type="button" variant="outline" onclick={() => stepUpDialog.settle(false)}>Annuler</Button>

@@ -204,7 +204,7 @@
 				<Field.Field>
 					<Field.Label>Fichier de sauvegarde de ta clé{account.tor ? '' : ' (si elle n’est pas sur cet appareil)'}</Field.Label>
 					<input
-						class="text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1"
+						class="w-full min-w-0 text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1"
 						type="file"
 						accept=".asc,.pgp,.gpg,.key,text/plain"
 						aria-label="Fichier de sauvegarde de ta clé"

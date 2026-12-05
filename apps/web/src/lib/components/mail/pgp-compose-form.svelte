@@ -116,7 +116,7 @@
       <div class="grid grid-cols-2 gap-2"><label class="grid min-w-0 gap-1">Cc<input class="min-w-0 rounded-md border bg-background p-2" bind:value={ccText} oninput={changed} /></label><label class="grid min-w-0 gap-1">Cci<input class="min-w-0 rounded-md border bg-background p-2" bind:value={bccText} oninput={changed} /></label></div>
       <label class="grid gap-1">Objet (chiffré)<input class="rounded-md border bg-background p-2" bind:value={subject} oninput={changed} /></label>
       <label class="grid gap-1">Message<textarea class="min-h-40 rounded-md border bg-background p-2" bind:value={text} oninput={changed}></textarea></label>
-      <label class="grid gap-1 text-xs">Pièces jointes · 4 Mio au total<input type="file" multiple onchange={addFiles} /></label>
+      <label class="grid gap-1 text-xs">Pièces jointes · 4 Mio au total<input class="w-full min-w-0" type="file" multiple onchange={addFiles} /></label>
       {#each attachments as part, i (i)}<div class="flex items-center gap-2 text-xs"><span class="truncate">{part.name}</span><button type="button" class="underline" onclick={() => { attachments = attachments.filter((_, index) => index !== i); changed(); }}>Retirer</button></div>{/each}
     </fieldset>
     <p class="text-muted-foreground text-xs">Chaque destinataire doit avoir une clé dont tu as comparé l’empreinte (<a class="underline" href={setupHref}>clés des contacts</a>). Aucun envoi en clair n’est possible.</p>

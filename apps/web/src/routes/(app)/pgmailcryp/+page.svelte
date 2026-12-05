@@ -253,11 +253,11 @@
 </script>
 
 <svelte:head><title>Clé de l’appareil · PgMailCryP</title></svelte:head>
-<main class="mx-auto grid w-full max-w-5xl gap-6 p-4 sm:p-8">
+<main class="mx-auto grid w-full max-w-5xl grid-cols-[minmax(0,1fr)] gap-6 p-4 sm:p-8">
   <header class="space-y-2"><h1 class="text-3xl font-semibold">Clé de l’appareil</h1><p class="text-sm text-muted-foreground">Ta clé privée OpenPGP reste sur cet appareil. Elle chiffre et signe tes envois, et déchiffre ta boîte. Un courriel ordinaire reçu reste visible au serveur avant son chiffrement de stockage.</p></header>
   {#if error}<p role="alert" class="rounded-md border border-destructive p-3">{error}</p>{/if}
   {#if status}<p role="status" class="rounded-md border p-3 text-sm">{status}</p>{/if}
-  <label class="grid gap-2 text-sm">Boîte personnelle<select class="rounded-md border bg-background p-2" value={mailboxId} disabled={busy} onchange={switchMailbox}><option value="">Choisir une boîte</option>{#each boxes as item (item.id)}<option value={item.id}>{item.address}</option>{/each}</select></label>
+  <label class="grid gap-2 text-sm">Boîte personnelle<select class="w-full min-w-0 rounded-md border bg-background p-2" value={mailboxId} disabled={busy} onchange={switchMailbox}><option value="">Choisir une boîte</option>{#each boxes as item (item.id)}<option value={item.id}>{item.address}</option>{/each}</select></label>
   {#if mailboxId}
     <section class="grid gap-3 rounded-xl border p-5"><h2 class="text-lg font-semibold">Clé de cet appareil</h2>
       {#if deviceKey}<p class="break-all font-mono text-xs">{deviceKey.fingerprint}</p>{/if}
@@ -269,7 +269,7 @@
       </div>
       {#if data.torAccess}<p class="rounded-md border border-destructive p-3 text-sm">Tor Browser efface cette clé et les copies locales à sa fermeture ; tes contacts reviennent chiffrés du serveur quand ta clé est ouverte. Garde la clé privée chiffrée dans un fichier hors de Tor Browser, puis réimporte-la à chaque session. Sans ce fichier et sa phrase de passe, tes courriels seront définitivement illisibles.</p>
         {#if deviceKey && !published?.current}<label class="flex items-start gap-2 text-sm"><input type="checkbox" bind:checked={keyBackupConfirmed} disabled={busy || !keyExported} />J’ai retrouvé le fichier de sauvegarde sur mon appareil et j’ai conservé sa phrase de passe.</label>{/if}{/if}
-      {#if !deviceKey}<label class="grid gap-2 text-sm">Importer une clé privée (phrase de passe de 12 caractères minimum)<input type="file" accept=".asc,.pgp,.gpg" disabled={busy} onchange={importKey} /></label>{/if}
+      {#if !deviceKey}<label class="grid gap-2 text-sm">Importer une clé privée (phrase de passe de 12 caractères minimum)<input class="w-full min-w-0" type="file" accept=".asc,.pgp,.gpg" disabled={busy} onchange={importKey} /></label>{/if}
       <p class="text-xs text-muted-foreground">Clé privée protégée stockée par compte et boîte sur cet appareil. Aucun serveur ne peut la récupérer pour toi. La rotation de clé reste bloquée ; conserve ta sauvegarde.</p>
     </section>
     <p class="rounded-md border p-3 text-sm">Les clés de tes correspondants, avec leurs empreintes comparées, sont dans <a class="underline" href={`/app/contacts?mailbox=${encodeURIComponent(mailboxId)}`}>Contacts</a>. Le carnet est sauvegardé chiffré sur le serveur dès que ta clé est ouverte.</p>

@@ -50,6 +50,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { myMailboxes, myManagedMailboxIds } from '$lib/rpc/mailbox.remote';
 	import { activeMailbox as lastMailbox } from '$lib/client/active-mailbox.svelte.js';
+	import { browser } from '$app/environment';
 	import PgpMailboxView from '$lib/components/mail/pgp-mailbox-view.svelte';
 	import { showSignatures } from '$lib/client/reading-prefs';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
@@ -248,7 +249,9 @@
 			// Offline / pre-fetch: mailboxes[] (from myMailboxes) is empty, so trust the
 			// persisted pick directly. Without this a cold offline PWA launch (start_url
 			// /app, no ?mailbox=) resolves to null and the mirror has nothing to show.
-			lastMailbox.current ??
+			// Online only after the list loads: the pick may belong to the previous
+			// account on this device, and writing it to the URL would stick to it.
+			(browser && !navigator.onLine ? lastMailbox.current : null) ??
 			null
 	);
 	const placement = $derived(params.get('folder') ?? 'inbox');

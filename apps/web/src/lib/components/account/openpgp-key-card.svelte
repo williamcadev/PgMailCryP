@@ -91,7 +91,7 @@
 			<section class="grid gap-3">
 				<h3 class="font-medium">Actions sur la clé</h3>
 				<label class="grid gap-1 text-sm">Phrase de passe<input class="rounded-md border bg-background p-2" type="password" bind:value={passphrase} autocomplete="off" /></label>
-				<label class="grid gap-1 text-sm">Fichier de sauvegarde (si la clé n’est pas sur cet appareil)<input type="file" accept=".asc,.pgp,.gpg,.key,text/plain" onchange={(event) => { file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }} /></label>
+				<label class="grid gap-1 text-sm">Fichier de sauvegarde (si la clé n’est pas sur cet appareil)<input class="w-full min-w-0" type="file" accept=".asc,.pgp,.gpg,.key,text/plain" onchange={(event) => { file = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }} /></label>
 				<div class="flex flex-wrap gap-2">
 					<Button variant="outline" disabled={!!busy} onclick={() => act('backup', (target, typed) => freshBackup(target, typed, file))}>{busy === 'backup' ? 'Préparation…' : 'Nouvelle sauvegarde (Argon2)'}</Button>
 					<Button variant="outline" disabled={!!busy} onclick={() => act('revocation', (target, typed) => revocationFile(target, typed, file))}>{busy === 'revocation' ? 'Préparation…' : 'Certificat de révocation'}</Button>

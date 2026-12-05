@@ -81,7 +81,7 @@
 </script>
 
 <svelte:head><title>Contacts · PgMailCryP</title></svelte:head>
-<main class="mx-auto grid w-full max-w-3xl gap-5 p-4 sm:p-8" data-contacts>
+<main class="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-5 p-4 sm:p-8" data-contacts>
   <header class="grid gap-1">
     <h1 class="text-2xl font-semibold">Contacts</h1>
     <p class="text-sm text-muted-foreground">Les clés de tes correspondants, approuvées après comparaison de leur empreinte. Tu ne peux écrire qu’à ces adresses.</p>
@@ -94,7 +94,7 @@
   {:else if !box}
     <p class="text-sm">Aucune boîte OpenPGP personnelle sur ce compte.</p>
   {:else}
-    <section class="grid gap-2 rounded-xl border p-4 text-sm">
+    <section class="grid grid-cols-[minmax(0,1fr)] gap-2 rounded-xl border p-4 text-sm">
       {#if key}
         <p>{contacts.synced ? 'Carnet sauvegardé chiffré sur le serveur et signé par ta clé.' : contacts.error || 'Synchronisation…'}</p>
         <Button class="w-fit" variant="outline" disabled={busy} onclick={sync}>Synchroniser</Button>
@@ -109,7 +109,7 @@
       {/if}
     </section>
 
-    <section class="grid gap-2" aria-labelledby="mine">
+    <section class="grid grid-cols-[minmax(0,1fr)] gap-2" aria-labelledby="mine">
       <h2 id="mine" class="font-semibold">Mes contacts ({contacts.list.length})</h2>
       {#each contacts.list as contact (contact.address)}
         <div class="grid gap-1 rounded-lg border p-3 text-sm sm:grid-cols-[1fr_auto] sm:items-center" data-contact={contact.address}>
@@ -128,7 +128,7 @@
     </section>
 
     {#if suggestions.length}
-      <section class="grid gap-2" aria-labelledby="server">
+      <section class="grid grid-cols-[minmax(0,1fr)] gap-2" aria-labelledby="server">
         <h2 id="server" class="font-semibold">Correspondants de ce serveur</h2>
         <p class="text-xs text-muted-foreground">Adresses @{box.address.split('@')[1]} à qui tu as déjà écrit, absentes de ce carnet (par exemple après l’effacement de Tor Browser).</p>
         {#each suggestions as item (item.address)}
@@ -140,7 +140,7 @@
       </section>
     {/if}
 
-    <section class="grid gap-3 rounded-xl border p-4" aria-labelledby="add">
+    <section class="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-xl border p-4" aria-labelledby="add">
       <h2 id="add" class="font-semibold">Ajouter un contact</h2>
       <div class="flex flex-wrap gap-2">
         <input class="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm" type="email" placeholder="adresse@domaine" bind:value={address} aria-label="Adresse du contact" />

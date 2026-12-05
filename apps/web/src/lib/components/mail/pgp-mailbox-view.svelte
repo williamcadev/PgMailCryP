@@ -158,7 +158,7 @@
     <button type="button" title="Actualiser" class="text-muted-foreground hover:text-foreground hover:bg-muted grid size-8 place-items-center rounded-lg" onclick={refresh}><RefreshCwIcon class="size-4" /></button>
   </div>
   {#if !key}
-    <form class="grid gap-2 border-b p-3 text-sm" onsubmit={(event) => { event.preventDefault(); void unlock(); }}>
+    <form class="grid grid-cols-[minmax(0,1fr)] gap-2 border-b p-3 text-sm" onsubmit={(event) => { event.preventDefault(); void unlock(); }}>
       <p>Boîte verrouillée. Déverrouille ta clé pour lire et écrire sur cet appareil.</p>
       <div class="flex gap-2"><input class="min-w-0 flex-1 rounded-md border bg-background p-2" type="password" placeholder="Phrase de passe" aria-label="Phrase de passe" bind:value={passphrase} autocomplete="off" /><Button type="submit" disabled={busy || !passphrase}>Déverrouiller</Button></div>
       <a class="text-xs underline" href={keyHref}>Clé de l’appareil</a>
