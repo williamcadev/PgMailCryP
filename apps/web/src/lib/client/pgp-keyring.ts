@@ -128,6 +128,14 @@ export function needsStepUp(error: unknown): boolean {
  * they find through WKD or Autocrypt.
  */
 // Frozen, and always spread: openpgp.js adds fields to the options it receives.
+/** RFC 9580 algorithms (Ed25519, X25519, Ed448, X448, or a v6 key): GnuPG 2.4
+ * and most mail software cannot encrypt to them yet. */
+export async function usesRfc9580(armoredPublicKey: string): Promise<boolean> {
+  const key = await openpgp.readKey({ armoredKey: armoredPublicKey });
+  const modern = new Set(['ed25519', 'x25519', 'ed448', 'x448']);
+  return key.keyPacket.version === 6 || [key, ...key.getSubkeys()].some((part) => modern.has(String(part.getAlgorithmInfo().algorithm)));
+}
+
 export const NEW_KEY_TYPE = Object.freeze({ type: 'ecc', curve: 'curve25519Legacy' } as const);
 
 /** New encryption subkey, old one revoked but kept to read older mail. Same fingerprint. */

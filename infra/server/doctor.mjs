@@ -129,11 +129,12 @@ export async function diagnose(options = {}) {
   }
   const health = await run('docker', ['compose', '-f', join(where.state, 'compose.json'), 'exec', '-T', 'app', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz',{signal:AbortSignal.timeout(4000)}).then(async r=>{const b=await r.json();if(!r.ok||b.status!=='ready')process.exitCode=1}).catch(()=>{process.exitCode=1})"]);
   add(health.code === 0 ? ok('app-health', 'ready') : fail('app-health', 'the application does not answer ready'));
-  // v6 (RFC 9580) keys have 64-hex fingerprints; most mail software cannot use them yet.
-  const keys = await run('docker', ['compose', '-f', join(where.state, 'compose.json'), 'exec', '-T', 'app', 'node', '-e', "const d=new (require('node:sqlite').DatabaseSync)('/runtime/native/mail.sqlite',{readOnly:true});console.log(d.prepare(\"SELECT count(*) n FROM mailbox_pgp_key WHERE length(fingerprint)=64 AND revoked_at IS NULL\").get().n)"]);
-  const v6 = keys.code === 0 ? Number(keys.stdout.trim()) : NaN;
-  if (v6 > 0) add(warn('keys', `${v6} mailbox key(s) in RFC 9580 (v6) format: their owners should use Sécurité → Remplacer ma clé`));
-  else if (v6 === 0) add(ok('keys', 'every mailbox key is OpenPGP v4'));
+  // RFC 9580 algorithms (or v6 keys): most mail software cannot encrypt to them yet.
+  const keyScript = "const o=require(require('node:module').createRequire('/app/apps/web/package.json').resolve('openpgp'));const d=new (require('node:sqlite').DatabaseSync)('/runtime/native/mail.sqlite',{readOnly:true});const m=new Set(['ed25519','x25519','ed448','x448']);(async()=>{let n=0;for(const r of d.prepare('SELECT public_key_armored a FROM mailbox_pgp_key WHERE revoked_at IS NULL').all()){const k=await o.readKey({armoredKey:r.a});if(k.keyPacket.version===6||[k,...k.getSubkeys()].some(p=>m.has(String(p.getAlgorithmInfo().algorithm))))n++}console.log(n)})().catch(()=>process.exit(1))";
+  const keys = await run('docker', ['compose', '-f', join(where.state, 'compose.json'), 'exec', '-T', 'app', 'node', '-e', keyScript]);
+  const modern = keys.code === 0 ? Number(keys.stdout.trim()) : NaN;
+  if (modern > 0) add(warn('keys', `${modern} mailbox key(s) use RFC 9580 algorithms most mail software cannot use yet: their owners should use Sécurité → Remplacer ma clé`));
+  else if (modern === 0) add(ok('keys', 'every mailbox key is readable by GnuPG 2.4 and Thunderbird'));
   const drift = await imageDrift(where.state).catch(() => []);
   add(drift.length ? warn('images', `${drift.map((item) => `${item.service} runs ${item.running}, tag is ${item.tagged}`).join('; ')}: rerun the installer or docker compose up -d --force-recreate`) : ok('images', 'every container runs its tagged image'));
 
