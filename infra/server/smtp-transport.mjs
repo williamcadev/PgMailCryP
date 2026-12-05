@@ -171,12 +171,15 @@ mkdir -p "$backup"; chmod 700 "$backup"
 for pair in "$@"; do dest="\${pair#*:}"; [ -e "$dest" ] && install -D -m 600 "$dest" "$backup$dest"; done
 healthy() {
   systemctl is-active -q pgmailcryp-edge-firewall.service pgmailcryp-smtp-edge.service || return 1
-  start=$(date +%s)
-  # WireGuard keepalive: a handshake newer than the restart proves the path to the origin.
-  while [ $(( $(date +%s) - start )) -lt 90 ]; do
+  # WireGuard renews handshakes every 2 minutes: alive means a handshake under
+  # 3 minutes old AND bytes still arriving from the origin after the restart.
+  start=$(date +%s); rx0=$(wg show pgsmtp0 transfer 2>/dev/null | awk '{s+=$2} END {print s+0}')
+  while [ $(( $(date +%s) - start )) -lt 150 ]; do
+    sleep 5
+    now=$(date +%s)
     last=$(wg show pgsmtp0 latest-handshakes 2>/dev/null | awk '{print $2}' | sort -n | tail -1)
-    [ -n "$last" ] && [ "$last" -ge "$start" ] && return 0
-    sleep 3
+    rx=$(wg show pgsmtp0 transfer 2>/dev/null | awk '{s+=$2} END {print s+0}')
+    [ -n "$last" ] && [ "$last" -gt 0 ] && [ $(( now - last )) -lt 180 ] && [ "$rx" -gt "$rx0" ] && return 0
   done
   return 1
 }

@@ -48,11 +48,11 @@ export async function updateVps({ state, bundleDir, ssh, dryRun = false, run = s
   const access = await run('ssh', [...options, ssh, 'sudo -n true']);
   if (access.code !== 0) throw new Error(`No SSH access with sudo to ${ssh}; update the VPS from a machine that has it: node infra/server/vps-update.mjs --state STATE --ssh HOST`);
   if (dryRun) return { status: 'reachable', files };
-  const tar = spawn('tar', ['-C', bundle.folder, '-cf', '-', ...files], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  const tar = spawn('tar', [...(process.platform === 'darwin' ? ['--no-xattrs', '--no-mac-metadata'] : []), '-C', bundle.folder, '-cf', '-', ...files], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, COPYFILE_DISABLE: '1' } });
   // Port of THIS session, so the new firewall is refused if it would close it.
   const remote = 'd=$(mktemp -d) && tar -xf - -C "$d" && sudo -n sh "$d/update.sh" "${SSH_CONNECTION##* }"; c=$?; rm -rf "$d"; exit $c';
   const result = await run('ssh', [...options, ssh, remote], tar.stdout);
-  const line = `${result.out}\n${result.err}`.trim().split('\n').pop();
+  const line = result.out.split('\n').reverse().find((item) => /^(UPDATED|UNCHANGED|ROLLED-BACK|ROLLBACK-UNHEALTHY|REFUSED)/.test(item)) ?? `${result.out}\n${result.err}`.trim().split('\n').pop();
   if (result.code === 0) return { status: /^UNCHANGED/.test(result.out) ? 'unchanged' : 'updated', detail: line };
   throw new Error(`VPS update failed (${line}); ${/ROLLED-BACK/.test(result.out) ? 'previous VPS files restored and the tunnel is up' : 'check the VPS tunnel now'}`);
 }

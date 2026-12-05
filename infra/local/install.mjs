@@ -151,15 +151,19 @@ try { await access(credentialFile); initialized = true; } catch { /* first insta
 console.log(`Preparing isolated PgMailCryP + Stalwart for ${installation.domain}; no DNS changes.`);
 // One image at a time, under the memory guard: parallel builds next to the
 // running services can exhaust a host without swap.
-// --app-image: the image a preflight just built and tested from this source.
-const appImage = value('--app-image');
-if (appImage) {
-  if (!/^sha256:[0-9a-f]{64}$/.test(appImage)) throw new Error('--app-image takes an image ID (sha256:...)');
-  await new Promise((accept, reject) => spawn('docker', ['tag', appImage, `${installation.project}:local`], { stdio: 'inherit' }).once('exit', (code) => code === 0 ? accept() : reject(new Error('Tested application image not found; rerun without --app-image'))));
-  console.log('Image applicative reprise du preflight, sans nouvelle construction.');
+// --app-image / --tunnel-image / --tor-image: images already built from this
+// source (by the preflight, or on another machine when this one lacks memory).
+const given = { app: value('--app-image'), tunnel: value('--tunnel-image'), tor: value('--tor-image') };
+const tags = { app: 'local', tunnel: 'smtp-tunnel', tor: 'tor' };
+for (const [service, id] of Object.entries(given)) {
+  if (!id) continue;
+  if (!/^sha256:[0-9a-f]{64}$/.test(id)) throw new Error(`--${service}-image takes an image ID (sha256:...)`);
+  await new Promise((accept, reject) => spawn('docker', ['tag', id, `${installation.project}:${tags[service]}`], { stdio: 'inherit' }).once('exit', (code) => code === 0 ? accept() : reject(new Error(`Image ${id} not found; rerun without --${service}-image`))));
+  console.log(`Image ${service} reprise (${id.slice(7, 19)}), sans nouvelle construction.`);
 }
+const appImage = given.app;
 if (!flags.includes('--skip-build')) {
-  for (const service of [...(appImage ? [] : ['app']), ...(installation.smtpTunnel ? ['tunnel'] : []), ...(tor ? ['tor'] : [])]) {
+  for (const service of [...(appImage ? [] : ['app']), ...(installation.smtpTunnel && !given.tunnel ? ['tunnel'] : []), ...(tor && !given.tor ? ['tor'] : [])]) {
     await requireMemory();
     await docker(['build', service], [], { guard: true });
   }

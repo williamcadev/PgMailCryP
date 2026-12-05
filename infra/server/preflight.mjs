@@ -79,7 +79,7 @@ export function pageProblems(headers, html = '') {
   return problems;
 }
 
-export async function preflight({ state, source = fileURLToPath(new URL('../..', import.meta.url)), port = 28787, work, keep = false, reuse = false, skipEndToEnd = false }) {
+export async function preflight({ state, source = fileURLToPath(new URL('../..', import.meta.url)), port = 28787, work, keep = false, reuse = false, skipEndToEnd = false, appImage: prebuilt }) {
   state = resolve(state); source = resolve(source);
   const live = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
   if (port === live.port || port === live.port + 22) throw new Error('Choose a preflight port distinct from the installation');
@@ -91,7 +91,7 @@ export async function preflight({ state, source = fileURLToPath(new URL('../..',
   let project;
   try {
     // 1. A complete fresh installation of the new source.
-    await run('node', [join(source, 'infra/local/install.mjs'), '--domain', PREFLIGHT_DOMAIN, '--port', String(port), '--state', target, '--smtp-mode', 'local', '--registration', 'closed']);
+    await run('node', [join(source, 'infra/local/install.mjs'), '--domain', PREFLIGHT_DOMAIN, '--port', String(port), '--state', target, '--smtp-mode', 'local', '--registration', 'closed', ...(prebuilt ? ['--app-image', prebuilt] : [])]);
     project = JSON.parse(await readFile(join(target, 'installation.json'), 'utf8')).project;
     if (project === live.project) throw new Error('Preflight would reuse the live project name');
     step('installed', `${project} on 127.0.0.1:${port}`);

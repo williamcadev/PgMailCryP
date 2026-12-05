@@ -276,12 +276,14 @@ export async function upgrade(options) {
   // Say it now, not after the backup and the outage: a build needs memory.
   const { requireMemory, availableMemory, BUILD_MIN_MB } = await import(pathToFileURL(join(source, 'infra/server/memory-guard.mjs')).href);
   console.log(`Mémoire disponible : ${await availableMemory() ?? 'inconnue'} MiB (minimum ${BUILD_MIN_MB} MiB pour construire).`);
-  await requireMemory();
-  let appImage;
+  const prebuilt = options.images ?? {};
+  // Images built elsewhere need no build here, so no memory check for one.
+  if (!prebuilt.app) await requireMemory();
+  let appImage = prebuilt.app ? { id: prebuilt.app } : undefined;
   if (!options.skipPreflight) {
     const { preflight, PREFLIGHT_IMAGE } = await import(pathToFileURL(join(source, 'infra/server/preflight.mjs')).href);
-    const tested = await preflight({ state, source, reuse: true });
-    if (tested.appImage) appImage = { id: tested.appImage, tag: PREFLIGHT_IMAGE };
+    const tested = await preflight({ state, source, reuse: !prebuilt.app, appImage: prebuilt.app });
+    if (tested.appImage && !prebuilt.app) appImage = { id: tested.appImage, tag: PREFLIGHT_IMAGE };
   }
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
   const previous = await images(state, installation);
@@ -304,7 +306,7 @@ export async function upgrade(options) {
     for (const file of CONFIG_FILES) await cp(join(state, file), join(rollback, file)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
     if (volumeDir) for (const name of ['stalwart-config', 'stalwart-data']) await copyTree(join(volumeDir, name), join(rollback, name));
     else for (const name of ['stalwart-config', 'stalwart-data']) await volumeToTree(`${installation.project}_${name}`, join(rollback, name));
-    await run('node', [join(source, 'infra/local/install.mjs'), '--domain', installation.domain, '--port', String(installation.port), '--state', state, ...(appImage ? ['--app-image', appImage.id] : [])]);
+    await run('node', [join(source, 'infra/local/install.mjs'), '--domain', installation.domain, '--port', String(installation.port), '--state', state, ...(appImage ? ['--app-image', appImage.id] : []), ...(prebuilt.tunnel ? ['--tunnel-image', prebuilt.tunnel] : []), ...(prebuilt.tor ? ['--tor-image', prebuilt.tor] : [])]);
     installed = true;
     const { diagnose } = await import(pathToFileURL(join(source, 'infra/server/doctor.mjs')).href);
     const broken = await settledHealth(diagnose, state, { attempts: 20 });
@@ -326,7 +328,7 @@ export async function upgrade(options) {
     await writeFile(join(state, 'upgrade.json'), JSON.stringify({ version: 2, upgraded: new Date().toISOString(), source, backup: resolve(options.output), previousImages: previous, status: 'upgraded-local-checks-passed' }), { mode: 0o600 });
     await removeTree(rollback);
     await rm(upgradeLock, { force: true });
-    if (appImage) await run('docker', ['image', 'rm', appImage.tag]).catch(() => {});
+    if (appImage?.tag) await run('docker', ['image', 'rm', appImage.tag]).catch(() => {});
     return { status: 'upgraded', backup: recovery, removed, vps };
   } catch (error) {
     console.error(`Upgrade failed: ${error.message}. Rolling back to the previous version…`);
@@ -368,7 +370,7 @@ async function main() {
     console.log(`Preserve this application image for recovery: ${result.appImage}`); return;
   }
   if (command === 'upgrade' && flag('--state') && flag('--output') && flag('--key-file')) {
-    const result = await upgrade({ state: flag('--state'), output: flag('--output'), keyFile: flag('--key-file'), source: flag('--source'), link: flag('--link'), vpsSsh: flag('--vps-ssh'), skipPreflight: args.includes('--skip-preflight'), keep: flag('--keep') ? Number(flag('--keep')) : undefined });
+    const result = await upgrade({ state: flag('--state'), output: flag('--output'), keyFile: flag('--key-file'), source: flag('--source'), link: flag('--link'), vpsSsh: flag('--vps-ssh'), images: { app: flag('--app-image'), tunnel: flag('--tunnel-image'), tor: flag('--tor-image') }, skipPreflight: args.includes('--skip-preflight'), keep: flag('--keep') ? Number(flag('--keep')) : undefined });
     console.log(`Upgrade complete; encrypted backup kept. Old recovery images removed: ${result.removed.length}. Run doctor.mjs for the Internet checks.`); return;
   }
   if (command === 'verify-backup' && flag('--input') && flag('--key-file')) {
@@ -383,6 +385,6 @@ async function main() {
     const result = await restore({ state: flag('--state'), input: flag('--input'), keyFile: flag('--key-file'), port: flag('--port') ? Number(flag('--port')) : undefined, certFile: flag('--tls-cert'), tlsKeyFile: flag('--tls-key'), smtpBind: flag('--smtp-bind'), renewLocalTls: args.includes('--renew-local-tls'), volumeDir: flag('--volume-dir'), rebuildMissing: args.includes('--rebuild-missing-images') });
     console.log(`Restore integrity verified at ${result.origin}; services remain stopped. Start with docker compose -f STATE/compose.json up -d.`); return;
   }
-  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup --state STATE --output BACKUP --key-file KEY | upgrade --state STATE --output BACKUP --key-file KEY [--source NEW_SOURCE] [--link STABLE_LINK] [--vps-ssh HOST] [--keep 3] | verify-backup --input BACKUP --key-file KEY | prune-recovery [--keep 3] [--backups DIR] | restore --state NEW_STATE --input BACKUP --key-file KEY [--rebuild-missing-images] [--port PORT] [--smtp-bind SERVER_IPV4] [--volume-dir DIRECTORY]');
+  throw new Error('Usage: maintenance.mjs keygen --output KEY | backup --state STATE --output BACKUP --key-file KEY | upgrade --state STATE --output BACKUP --key-file KEY [--source NEW_SOURCE] [--link STABLE_LINK] [--vps-ssh HOST] [--app-image ID --tunnel-image ID --tor-image ID] [--keep 3] | verify-backup --input BACKUP --key-file KEY | prune-recovery [--keep 3] [--backups DIR] | restore --state NEW_STATE --input BACKUP --key-file KEY [--rebuild-missing-images] [--port PORT] [--smtp-bind SERVER_IPV4] [--volume-dir DIRECTORY]');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL((await import('node:fs').then((fs) => { try { return fs.realpathSync(process.argv[1]); } catch { return process.argv[1]; } }))).href) main().catch((error) => { console.error(error.message); process.exitCode = 1; });
