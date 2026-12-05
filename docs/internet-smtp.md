@@ -448,8 +448,12 @@ node infra/server/dns.mjs plan --state ETAT --token-file JETON --dmarc reject
 
 ### Refus du relais vu d’Internet
 
-L’installateur vérifie le refus du relais à l’adresse exacte que le VPS ou la
-box transmet. Une vérification depuis Internet même exige une machine hors du
+L’installateur, puis `doctor.mjs` à chaque diagnostic (contrôle `smtp-relay`),
+vérifient le refus du relais à l’adresse exacte que le VPS ou la box transmet :
+STARTTLS avec le certificat installé, aucun expéditeur sans TLS, aucune
+authentification annoncée, relais refusé en 5xx. La règle de relais de Stalwart
+ne dépend pas de l’adresse IP du client, et la translation du VPS est la même
+que pour le courrier reçu d’Internet. Une vérification depuis Internet même exige une machine hors du
 réseau de la maison (le fournisseur bloque souvent le port 25) et autre que le
 VPS (qui ne se joint pas lui-même par son adresse publique). Depuis une telle
 machine, avec Node, sans rien envoyer :

@@ -191,6 +191,12 @@ export async function diagnose(options = {}) {
     const folder = join(where.state, 'smtp-receive', receive.certificate);
     const pem = await readFile(join(folder, 'server.crt'), 'utf8').catch(() => readFile(join(folder, 'fullchain.pem'), 'utf8')).catch(() => null);
     add(pem ? certificateCheck('cert-smtp', pem, profile?.smtpHostname, now) : fail('cert-smtp', 'SMTP certificate file missing'));
+    // What an Internet client meets behind the tunnel: STARTTLS with this
+    // certificate, no plaintext sender, no AUTH, relaying refused with 5xx.
+    if (pem && profile?.smtpHostname && installation.smtpTunnel?.originAddress) {
+      const check = await run('docker', ['compose', '-f', join(where.state, 'compose.json'), 'exec', '-T', 'app', 'node', 'infra/server/smtp-receive-check.mjs', 'check-receipt', installation.smtpTunnel.originAddress, '25', profile.smtpHostname, new X509Certificate(pem).fingerprint256]);
+      add(check.code === 0 ? ok('smtp-relay', 'STARTTLS with the installed certificate, no plaintext sender, no AUTH, relaying refused') : fail('smtp-relay', (check.stderr || check.stdout).trim().split('\n').pop().slice(0, 200) || 'receipt check failed'));
+    }
   }
   if (installation.wkd?.enabled) {
     const pem = await readFile(join(where.state, 'wkd-tls', 'fullchain.pem'), 'utf8').catch(() => null);
