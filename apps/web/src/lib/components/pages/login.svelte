@@ -15,6 +15,8 @@
 	import { InputGroup, InputGroupAddon, InputGroupInput } from '$lib/components/ui/input-group';
 	import { Spinner } from '$lib/components/ui/spinner/index.js';
 	import { page } from '$app/state';
+	import { tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { loginAddress } from '$lib/shared/account-id';
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import UserIcon from '@lucide/svelte/icons/user-round';
@@ -41,6 +43,19 @@
 	let keyPassphrase = $state('');
 	let keyFile = $state<File | null>(null);
 	let opened: OpenedKey | null = null;
+	// Narrow screens: one question per screen, identifier → key file →
+	// passphrase; the TOTP screen follows the signature as before.
+	const narrow = new MediaQuery('max-width: 639px');
+	const stepped = $derived(!!account && narrow.current);
+	const parts = ['id', 'file', 'passphrase'] as const;
+	let part = $state<(typeof parts)[number]>('id');
+	const shows = (name: (typeof parts)[number]) => !stepped || part === name;
+	let form = $state<HTMLFormElement>();
+	async function goTo(next: (typeof parts)[number]) {
+		part = next;
+		await tick();
+		form?.querySelector<HTMLElement>(`[data-login-part="${next}"] input`)?.focus();
+	}
 
 	const shell = $derived(
 		step === 'credentials'
@@ -88,6 +103,13 @@
 
 	async function loginPassword(e: SubmitEvent) {
 		e.preventDefault();
+		if (stepped && part !== 'passphrase') {
+			if (part === 'id' && !loginAddress(email, account!.domain)) {
+				toast.error('Identifiant invalide : 10 caractères, lettres et chiffres.');
+				return;
+			}
+			return goTo(part === 'id' ? 'file' : 'passphrase');
+		}
 		if (account) return loginKey();
 		loading = true;
 		const { data, error } = await authClient.signIn.email({ email, password });
@@ -162,17 +184,18 @@
 			<span>{account ? 'Ouverture de ta boîte…' : 'Loading your mailbox…'}</span>
 		</div>
 	{:else if step === 'credentials'}
-		<form onsubmit={loginPassword}>
+		<form onsubmit={loginPassword} bind:this={form}>
 			<Field.Group>
 				{#if account}
-				<Field.Field>
+				{#if stepped}<p class="text-muted-foreground text-xs" aria-live="polite">Étape {parts.indexOf(part) + 1} sur 3{part === 'id' ? '' : ` · ${email.trim()}`}</p>{/if}
+				<Field.Field class={shows('id') ? '' : 'hidden'} data-login-part="id">
 					<Field.Label>Identifiant</Field.Label>
 					<InputGroup>
 						<InputGroupInput
 							type="text"
 							placeholder="ex. k7q2m9xd4p"
 							bind:value={email}
-							required
+							required={shows('id')}
 							autocapitalize="none"
 							spellcheck="false"
 							autocomplete="username"
@@ -182,14 +205,14 @@
 						</InputGroupAddon>
 					</InputGroup>
 				</Field.Field>
-				<Field.Field>
+				<Field.Field class={shows('passphrase') ? '' : 'hidden'} data-login-part="passphrase">
 					<Field.Label>Phrase de passe</Field.Label>
 					<InputGroup>
 						<InputGroupInput
 							type="password"
 							placeholder="Phrase de passe de ta clé OpenPGP"
 							bind:value={keyPassphrase}
-							required
+							required={shows('passphrase')}
 							autocomplete="off"
 							data-key-passphrase
 						/>
@@ -201,7 +224,7 @@
 						Elle ouvre ta clé dans ce navigateur et n’est jamais envoyée au serveur.
 					</Field.Description>
 				</Field.Field>
-				<Field.Field>
+				<Field.Field class={shows('file') ? '' : 'hidden'} data-login-part="file">
 					<Field.Label>Fichier de sauvegarde de ta clé{account.tor ? '' : ' (si elle n’est pas sur cet appareil)'}</Field.Label>
 					<input
 						class="w-full min-w-0 text-sm file:mr-3 file:rounded-md file:border file:bg-background file:px-3 file:py-1"
@@ -210,6 +233,9 @@
 						aria-label="Fichier de sauvegarde de ta clé"
 						onchange={(event) => { keyFile = (event.currentTarget as HTMLInputElement).files?.[0] ?? null; }}
 					/>
+					{#if stepped}
+					<Field.Description>{keyFile ? `Choisi : ${keyFile.name}` : account.tor ? 'Obligatoire dans Tor Browser.' : 'Laisse vide si ta clé est déjà sur cet appareil.'}</Field.Description>
+					{/if}
 					{#if account.tor}
 					<Field.Description>Tor Browser efface ta clé à chaque fermeture : choisis le fichier exporté à la création du compte.</Field.Description>
 					{/if}
@@ -255,9 +281,13 @@
 				<Field.Field>
 					<Button class="w-full" type="submit" disabled={loading || passkeyLoading}>
 						{#if loading}<Spinner class="mr-1" />{/if}
-						{loading ? (account ? 'Signature avec ta clé…' : 'Checking…') : account ? 'Se connecter' : 'Log in'}
+						{loading ? (account ? 'Signature avec ta clé…' : 'Checking…') : stepped && part !== 'passphrase' ? 'Continuer' : account ? 'Se connecter' : 'Log in'}
 					</Button>
+					{#if stepped && part !== 'id'}
+					<Button class="w-full" variant="ghost" type="button" disabled={loading} onclick={() => goTo(part === 'passphrase' ? 'file' : 'id')}>Retour</Button>
+					{/if}
 				</Field.Field>
+				{#if !stepped || part === 'id'}
 				{#if account?.registration}
 				<Field.Field>
 					<Button class="w-full" variant="outline" href="/inscription">Créer un compte</Button>
@@ -278,9 +308,10 @@
 					</Button>
 				</Field.Field>
 				{/if}
+				{/if}
 			</Field.Group>
 		</form>
-		{#if account}<RevokeKeyForm domain={account.domain} /><div class="mt-4"><ClientIntegrityNote compact /></div>{/if}
+		{#if account && (!stepped || part === 'id')}<RevokeKeyForm domain={account.domain} /><div class="mt-4"><ClientIntegrityNote compact /></div>{/if}
 	{:else}
 		<form onsubmit={verifyCode}>
 			<Field.Group>
