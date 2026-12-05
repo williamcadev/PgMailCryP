@@ -416,7 +416,49 @@ Ne pas écraser un MX ou un SPF existant sans intégrer les services déjà util
 Le PTR se configure chez le fournisseur de l’adresse IP, pas dans la zone DNS
 Cloudflare ordinaire du domaine.
 
-### Publication des enregistrements préparés
+### Tous les enregistrements, avec un seul outil
+
+`infra/server/dns.mjs` connaît tout ce dont l’installation a besoin : MX, SPF,
+DKIM, DMARC, A du nom SMTP et, si activés, A de l’annuaire de clés, A et TXT
+MTA-STS. Il trouve la zone par son nom (le jeton doit pouvoir la lire et éditer
+ses DNS), affiche la différence et ne change rien :
+
+```sh
+node infra/server/dns.mjs plan --state ETAT --token-file JETON
+```
+
+`=` inchangé, `+` à créer, `~` à modifier, `!` conflit à régler à la main (un
+CNAME au même nom, deux SPF). Pour appliquer exactement ce plan, la commande
+affichée porte son empreinte : si la zone ou l’installation a changé depuis,
+rien n’est écrit. Après l’écriture, l’outil attend que deux résolveurs publics
+voient chaque enregistrement.
+
+```sh
+node infra/server/dns.mjs apply --state ETAT --token-file JETON --review-hash EMPREINTE
+node infra/server/dns.mjs verify --state ETAT
+```
+
+La politique DMARC n’est jamais changée implicitement : sans option, celle déjà
+publiée est gardée (`quarantine` s’il n’y en a pas). Pour la durcir, quand les
+semaines d’observation sont concluantes, c’est un choix explicite :
+
+```sh
+node infra/server/dns.mjs plan --state ETAT --token-file JETON --dmarc reject
+```
+
+### Refus du relais vu d’Internet
+
+L’installateur vérifie le refus du relais à l’adresse exacte que le VPS ou la
+box transmet. Une vérification depuis Internet même exige une machine hors du
+réseau de la maison (le fournisseur bloque souvent le port 25) et autre que le
+VPS (qui ne se joint pas lui-même par son adresse publique). Depuis une telle
+machine, avec Node, sans rien envoyer :
+
+```sh
+node infra/server/smtp-receive-check.mjs check-receipt IP_PUBLIQUE 25 NOM_SMTP EMPREINTE_SHA256_DU_CERTIFICAT
+```
+
+### Publication des enregistrements préparés (ancien outil)
 
 Renseigner `cloudflare.zoneId` dans le profil privé et placer un jeton API
 limité à l’édition DNS de cette zone dans un fichier privé (`chmod 600`).

@@ -152,6 +152,43 @@ systemctl enable pgmailcryp-edge-firewall.service pgmailcryp-smtp-edge.service
 systemctl restart pgmailcryp-edge-firewall.service pgmailcryp-smtp-edge.service
 echo "VPS tunnel configured. Open a second SSH session before closing this one."
 `,
+    // Upgrades: install the new files, prove the tunnel came back, or put the
+    // previous files back. Argument: the SSH port the update arrives on.
+    'update.sh': `#!/bin/sh
+set -u
+cd "$(dirname "$0")"
+[ "$(id -u)" = 0 ] || { echo "Run as root" >&2; exit 1; }
+ssh_port="\${1:-}"
+# Never lock out the session doing the update.
+[ -n "$ssh_port" ] && grep -q "tcp dport $ssh_port accept" edge-firewall.nft || { echo "REFUSED: the new firewall would close SSH port \${ssh_port:-?}" >&2; exit 3; }
+nft -c -f edge-firewall.nft || { echo "REFUSED: invalid firewall" >&2; exit 3; }
+set -- smtp-tunnel.json:/etc/pgmailcryp/smtp-tunnel.json edge-firewall.nft:/etc/pgmailcryp/edge-firewall.nft 90-pgmailcryp-smtp.conf:/etc/sysctl.d/90-pgmailcryp-smtp.conf smtp-tunnel.mjs:/opt/pgmailcryp-network/infra/server/smtp-tunnel.mjs web-access.mjs:/opt/pgmailcryp-network/apps/server/src/web-access.mjs pgmailcryp-edge-firewall.service:/etc/systemd/system/pgmailcryp-edge-firewall.service pgmailcryp-smtp-edge.service:/etc/systemd/system/pgmailcryp-smtp-edge.service
+changed=0
+for pair in "$@"; do cmp -s "\${pair%%:*}" "\${pair#*:}" || changed=1; done
+[ "$changed" = 1 ] || { echo "UNCHANGED"; exit 0; }
+backup="/var/backups/pgmailcryp-edge-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$backup"; chmod 700 "$backup"
+for pair in "$@"; do dest="\${pair#*:}"; [ -e "$dest" ] && install -D -m 600 "$dest" "$backup$dest"; done
+healthy() {
+  systemctl is-active -q pgmailcryp-edge-firewall.service pgmailcryp-smtp-edge.service || return 1
+  start=$(date +%s)
+  # WireGuard keepalive: a handshake newer than the restart proves the path to the origin.
+  while [ $(( $(date +%s) - start )) -lt 90 ]; do
+    last=$(wg show pgsmtp0 latest-handshakes 2>/dev/null | awk '{print $2}' | sort -n | tail -1)
+    [ -n "$last" ] && [ "$last" -ge "$start" ] && return 0
+    sleep 3
+  done
+  return 1
+}
+if sh install.sh >/dev/null && healthy; then echo "UPDATED $backup"; exit 0; fi
+echo "Update failed; restoring $backup" >&2
+for pair in "$@"; do dest="\${pair#*:}"; [ -e "$backup$dest" ] && install -D -m "$(case "$dest" in /etc/pgmailcryp/*) echo 600;; *) echo 644;; esac)" "$backup$dest" "$dest"; done
+sysctl -q -p /etc/sysctl.d/90-pgmailcryp-smtp.conf || true
+systemctl daemon-reload
+systemctl restart pgmailcryp-edge-firewall.service pgmailcryp-smtp-edge.service
+healthy && echo "ROLLED-BACK $backup" || echo "ROLLBACK-UNHEALTHY $backup"
+exit 1
+`,
   };
 }
 

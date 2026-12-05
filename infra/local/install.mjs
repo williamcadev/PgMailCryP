@@ -14,12 +14,13 @@ import { applyReceipt, disableReceipt, planReceipt, readReceipt, receiptRuntime,
 import { applySend, checkBeforeSend, dnsFile, readSend, saveSend, sendModes } from '../server/smtp-send.mjs';
 import { verifyOnion } from '../server/tor.mjs';
 import { guardMemory, requireMemory } from '../server/memory-guard.mjs';
+import { imageDrift } from '../server/image-drift.mjs';
 import { renderLocalInstall } from './render.mjs';
 import { bootstrapStalwart, configureStalwart, stalwartClient } from './stalwart-config.mjs';
 
 const flags = process.argv.slice(2);
 const value = (name) => { const index = flags.indexOf(name); return index < 0 ? undefined : flags[index + 1]; };
-if (!value('--domain')) throw new Error('Usage: node infra/local/install.mjs --domain YOUR_DOMAIN [--state DIRECTORY] [--port 18787] [--smtp-mode local|direct|vps] [--web-access tor] [--registration open|closed] [--volume-dir DIRECTORY]');
+if (!value('--domain')) throw new Error('Usage: node infra/local/install.mjs --domain YOUR_DOMAIN [--state DIRECTORY] [--port 18787] [--smtp-mode local|direct|vps] [--web-access tor] [--registration open|closed] [--mailbox-quota-mb 2048] [--volume-dir DIRECTORY]');
 const state = resolve(value('--state') ?? '.pgmailcryp-local');
 const previous = await readFile(join(state, 'installation.json'), 'utf8').then(JSON.parse).catch((error) => { if (error.code === 'ENOENT') return undefined; throw error; });
 if (flags.includes('--web-access') && value('--web-access') !== 'tor') throw new Error('Choose --web-access tor, or use --vpn-cidrs for VPN access');
@@ -112,7 +113,7 @@ if (previous && (networkChanged || movingToTor)) {
   if (!value('--backup-output') || !value('--recovery-key')) throw new Error('Changing the SMTP network or web access requires --backup-output and --recovery-key before configuration changes');
   await backup({ state, output: value('--backup-output'), keyFile: value('--recovery-key') });
 }
-const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), smtpTunnel: network.smtpTunnel, smtpTransport: network.smtpTransport, renewLocalTls: flags.includes('--renew-local-tls'), replaceOrigin: movingToTor, smtpSend: sendMode === 'on', registration, volumeDir: value('--volume-dir'), webAccess: tor ? { mode: 'tor-only' } : flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
+const installation = await renderLocalInstall({ domain: value('--domain'), output: state, port: Number(value('--port') ?? 18787), runtime: value('--runtime'), https: flags.includes('--https'), origin: value('--origin'), certFile: value('--tls-cert'), keyFile: value('--tls-key'), smtpTunnel: network.smtpTunnel, smtpTransport: network.smtpTransport, renewLocalTls: flags.includes('--renew-local-tls'), replaceOrigin: movingToTor, smtpSend: sendMode === 'on', registration, mailboxQuotaMb: flags.includes('--mailbox-quota-mb') ? Number(value('--mailbox-quota-mb')) : undefined, volumeDir: value('--volume-dir'), webAccess: tor ? { mode: 'tor-only' } : flags.includes('--vpn-cidrs') ? { mode: 'vpn-only', cidrs: (value('--vpn-cidrs') ?? '').split(',').filter(Boolean) } : undefined });
 if (receipt) await saveReceipt(state, receipt);
 else if (receiveFlag === 'off') await disableReceipt(state);
 if (sendFlag) await saveSend(state, sendFlag);
@@ -150,8 +151,15 @@ try { await access(credentialFile); initialized = true; } catch { /* first insta
 console.log(`Preparing isolated PgMailCryP + Stalwart for ${installation.domain}; no DNS changes.`);
 // One image at a time, under the memory guard: parallel builds next to the
 // running services can exhaust a host without swap.
+// --app-image: the image a preflight just built and tested from this source.
+const appImage = value('--app-image');
+if (appImage) {
+  if (!/^sha256:[0-9a-f]{64}$/.test(appImage)) throw new Error('--app-image takes an image ID (sha256:...)');
+  await new Promise((accept, reject) => spawn('docker', ['tag', appImage, `${installation.project}:local`], { stdio: 'inherit' }).once('exit', (code) => code === 0 ? accept() : reject(new Error('Tested application image not found; rerun without --app-image'))));
+  console.log('Image applicative reprise du preflight, sans nouvelle construction.');
+}
 if (!flags.includes('--skip-build')) {
-  for (const service of ['app', ...(installation.smtpTunnel ? ['tunnel'] : []), ...(tor ? ['tor'] : [])]) {
+  for (const service of [...(appImage ? [] : ['app']), ...(installation.smtpTunnel ? ['tunnel'] : []), ...(tor ? ['tor'] : [])]) {
     await requireMemory();
     await docker(['build', service], [], { guard: true });
   }
@@ -209,6 +217,13 @@ if (tor) {
 }
 // Public-key directory: started only once its certificate is in place.
 if (installation.wkd) await docker(['up', '-d', 'wkd']);
+// A dependency started by another service's `up` can keep its previous image
+// (seen with tor and the SMTP tunnel): recreate anything left behind.
+for (const { service, running, tagged } of await imageDrift(state)) {
+  console.log(`Recréation de ${service} : conteneur sur l'image ${running}, étiquette ${tagged}.`);
+  await docker(['up', '-d', '--no-build', '--no-deps', '--force-recreate', service]);
+}
+if ((await imageDrift(state)).length) throw new Error('Some containers still run an older image after recreation');
 if (flags.includes('--test-accounts')) await docker(['exec', '-T', 'app', 'node', 'infra/local/seed-test.mjs']);
 console.log(`Local services ready at ${installation.origin}. Private setup token: ${state}/secrets.json (SETUP_TOKEN).`);
 const setupToken = JSON.parse(await readFile(join(state, 'secrets.json'), 'utf8')).SETUP_TOKEN;

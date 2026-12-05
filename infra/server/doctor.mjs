@@ -21,6 +21,7 @@ import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
+import { imageDrift } from './image-drift.mjs';
 
 export const LIMITS = { certWarnDays: 21, certFailDays: 7, backupWarnHours: 30, backupFailHours: 50, restoreTestDays: 9, diskWarnPercent: 85, diskFailPercent: 95, versionCheckDays: 8 };
 const ok = (id, detail) => ({ id, status: 'ok', detail });
@@ -128,6 +129,13 @@ export async function diagnose(options = {}) {
   }
   const health = await run('docker', ['compose', '-f', join(where.state, 'compose.json'), 'exec', '-T', 'app', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz',{signal:AbortSignal.timeout(4000)}).then(async r=>{const b=await r.json();if(!r.ok||b.status!=='ready')process.exitCode=1}).catch(()=>{process.exitCode=1})"]);
   add(health.code === 0 ? ok('app-health', 'ready') : fail('app-health', 'the application does not answer ready'));
+  // v6 (RFC 9580) keys have 64-hex fingerprints; most mail software cannot use them yet.
+  const keys = await run('docker', ['compose', '-f', join(where.state, 'compose.json'), 'exec', '-T', 'app', 'node', '-e', "const d=new (require('node:sqlite').DatabaseSync)('/runtime/native/mail.sqlite',{readOnly:true});console.log(d.prepare(\"SELECT count(*) n FROM mailbox_pgp_key WHERE length(fingerprint)=64 AND revoked_at IS NULL\").get().n)"]);
+  const v6 = keys.code === 0 ? Number(keys.stdout.trim()) : NaN;
+  if (v6 > 0) add(warn('keys', `${v6} mailbox key(s) in RFC 9580 (v6) format: their owners should use Sécurité → Remplacer ma clé`));
+  else if (v6 === 0) add(ok('keys', 'every mailbox key is OpenPGP v4'));
+  const drift = await imageDrift(where.state).catch(() => []);
+  add(drift.length ? warn('images', `${drift.map((item) => `${item.service} runs ${item.running}, tag is ${item.tagged}`).join('; ')}: rerun the installer or docker compose up -d --force-recreate`) : ok('images', 'every container runs its tagged image'));
 
   // Exposure.
   const leaks = exposedPorts(compose, installation);

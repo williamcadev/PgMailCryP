@@ -105,7 +105,12 @@ Operations: `infra/server/doctor.mjs` (read-only diagnosis), the monitor timer
 `routine.sh`, guided `offsite-setup`, and `maintenance.mjs upgrade`, which runs
 the disposable preflight installation first, then backs up, installs, checks
 and rolls back by itself on failure. Keep every image a retained backup names
-(`*.pgm.images.json`) when pruning.
+(`*.pgm.images.json`) when pruning. The preflight proves outage recovery and
+real decryption (`e2e-check.mjs`) and its tested app image is reused, not
+rebuilt; `vps-update.mjs` updates the VPS with its own rollback;
+`dns.mjs plan|apply` publishes every record only after a reviewed diff (never
+changes the DMARC policy without `--dmarc`); `infra/local/wizard.mjs` guides a
+first installation. Full disk or quota: temporary 452 at DATA, never a bounce.
 
 Validation: `pnpm check`, `pnpm test`, and explicit integration/browser tests
 against disposable installations. Node 24 and Docker are available on Lenovo;

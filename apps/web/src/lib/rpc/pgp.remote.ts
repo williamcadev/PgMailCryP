@@ -9,6 +9,7 @@ import { resolveRecipient } from '@doota/mail-core/resolver';
 import { MAX_PGP_CIPHERTEXT_CHARS, validatePgpCiphertext } from '@doota/mail-core/pgp-wire';
 import { enqueuePgpSend } from '@doota/mail-core/pgp-outbound';
 import { deletePgpInboxMessages, PGP_FOLDERS, type PgpFolder } from '@doota/mail-core/pgp-folders';
+import { diskRefusal, quotaBytes, type Storage } from '@doota/mail-core/storage-policy';
 import { requirePersonalPgpMailbox } from '$lib/server/pgp';
 import { blockedRecipients, internalOnly } from '@doota/mail-core/send-scope';
 import { applyKeyChange, keyChangeChallenge, keyHistory } from '$lib/server/pgp-keys';
@@ -164,6 +165,22 @@ export const lookupPgpRecipient = query(z.email(), async (address) => {
 	return key && !key.revokedAt ? { publicKeyArmored: key.publicKeyArmored, fingerprint: key.fingerprint } : null;
 });
 
+function nativeStorage() {
+	const env = getRequestEvent().platform?.env as { STORAGE?: Storage; PGMAILCRYP_MAILBOX_QUOTA_MB?: string } | undefined;
+	return { storage: env?.STORAGE, quota: quotaBytes(env?.PGMAILCRYP_MAILBOX_QUOTA_MB) };
+}
+/** A write that could fill the disk is refused before it starts. */
+function refuseFullDisk(bytes: number) {
+	if (diskRefusal(nativeStorage().storage, bytes)) error(507, 'Espace disque du serveur presque plein : l’administrateur doit libérer de la place.');
+}
+
+/** Received mail stored for this mailbox, against its quota (0: unlimited). */
+export const pgpMailboxUsage = query(z.string().min(1), async (mailboxId) => {
+	await requireMailboxAccess(mailboxId);
+	const { storage, quota } = nativeStorage();
+	return storage ? { used: storage.mailboxBytes(mailboxId), quota } : null;
+});
+
 function pgpStorage() {
 	const env = getRequestEvent().platform?.env;
 	if (!env?.MAIL_RAW) error(503, 'Encrypted storage unavailable');
@@ -172,6 +189,7 @@ function pgpStorage() {
 
 export const savePgpDraft = command(z.object({ mailboxId: MailboxId, id: ObjectId, revision: z.number().int().min(0), ciphertext: Armor }), async (input) => {
 	const db = await requireMailboxAccess(input.mailboxId, true);
+	refuseFullDisk(input.ciphertext.length);
 	const userId = getRequestEvent().locals.user!.id;
 	const key = await db.query.mailboxPgpKey.findFirst({ where: eq(mail.mailboxPgpKey.mailboxId, input.mailboxId) });
 	if (!key) error(409, 'Activate the OpenPGP mailbox first');
@@ -209,6 +227,7 @@ export const sendPgpMessage = command(z.object({
 }), async (input) => {
 	const { locals } = getRequestEvent();
 	const box = await requirePersonalPgpMailbox(locals.db, locals.user?.id, input.mailboxId, true);
+	refuseFullDisk(input.ciphertext.length);
 	const key = await locals.db.query.mailboxPgpKey.findFirst({ where: eq(mail.mailboxPgpKey.mailboxId, input.mailboxId) });
 	if (!key) error(409, 'Activate the OpenPGP mailbox first');
 	const env = pgpStorage();

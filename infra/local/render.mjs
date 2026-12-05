@@ -8,7 +8,7 @@ import { resolveSmtpTransport } from '../server/smtp-transport.mjs';
 import { ensureOnion } from '../server/tor.mjs';
 import { webAccessPolicy } from '../../apps/server/src/web-access.mjs';
 
-export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel, smtpTransport, replaceOrigin = false, smtpSend, registration, volumeDir }) {
+export async function renderLocalInstall({ domain, output, port = 18787, runtime, https = false, origin, certFile, keyFile, tlsMode, renewLocalTls = false, webAccess, smtpTunnel, smtpTransport, replaceOrigin = false, smtpSend, registration, volumeDir, mailboxQuotaMb }) {
   domain = String(domain ?? '').trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$/.test(domain) || domain.includes('..')) throw new Error('Provide this installation’s domain with --domain');
   if (!Number.isInteger(port) || port < 1024 || port > 65513) throw new Error('Invalid application port');
@@ -36,6 +36,9 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   webAccess ??= previous?.webAccess;
   // Self-registration stays closed unless an administrator opens it explicitly.
   registration ??= previous?.registration ?? 'closed';
+  // Received mail per mailbox, in MiB (0: unlimited). Kept across upgrades.
+  mailboxQuotaMb ??= previous?.mailboxQuotaMb ?? 2048;
+  if (!Number.isInteger(mailboxQuotaMb) || mailboxQuotaMb < 0) throw new Error('--mailbox-quota-mb takes a whole number of MiB (0: unlimited)');
   if (!['open', 'closed'].includes(registration)) throw new Error('Choose --registration open or closed');
   const tor = webAccess?.mode === 'tor-only';
   if (tor && (runtime !== 'node' || https || tlsMode || certFile || keyFile || renewLocalTls)) throw new Error('Tor web access requires the native runtime and no web TLS options');
@@ -177,7 +180,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
     };
   }
   await privateFile('compose.json', JSON.stringify(compose, null, 2));
-  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, ...(volumeDir ? { volumeDir } : {}), ...(smtpSend ? { smtpSend: true } : {}), ...(wkd ? { wkd } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
+  const metadata = { version: 1, domain, port, adminPort: port + 22, origin, project, mode: 'isolated-local-test', runtime, smtpTransport, registration, mailboxQuotaMb, ...(volumeDir ? { volumeDir } : {}), ...(smtpSend ? { smtpSend: true } : {}), ...(wkd ? { wkd } : {}), ...(smtpTunnel ? { smtpTunnel } : {}), ...(webAccess !== undefined ? { webAccess } : {}), ...(tls ? { tls } : {}) };
   await privateFile('installation.json', JSON.stringify(metadata, null, 2));
   return metadata;
 }

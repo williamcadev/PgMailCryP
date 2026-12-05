@@ -72,6 +72,10 @@
 				<p>Empreinte : <span class="font-mono">{grouped(published.fingerprint)}</span></p>
 				<p class="text-muted-foreground">Compare-la avec tes correspondants par un autre canal (en personne, téléphone).</p>
 				{#if published.revokedAt}<p class="text-destructive">Cette clé est révoquée.</p>{/if}
+				{#if published.fingerprint.length === 64 && !published.revokedAt}
+					<!-- A 64-hex fingerprint is a v6 (RFC 9580) key. -->
+					<p role="status" class="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-xs">Ta clé est au format RFC 9580 (v6). Thunderbird, GnuPG 2.4 et la plupart des logiciels ne peuvent pas encore t’écrire avec. Remplace-la ci-dessous (« Remplacer ma clé ») : la nouvelle clé sera compatible, l’ancienne publiée révoquée. Garde la nouvelle sauvegarde chiffrée.</p>
+				{/if}
 				{#if deviceArgon2 === false}<p class="text-amber-600 dark:text-amber-400">La copie de cet appareil utilise l’ancienne protection. Télécharge une nouvelle sauvegarde : elle passera à Argon2.</p>{/if}
 			</div>
 

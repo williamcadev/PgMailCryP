@@ -5,6 +5,9 @@ import * as schema from '@doota/db/schema';
 import { ingressAuthorized, MAX_INGRESS_BYTES } from '@doota/mail-core/ingress';
 import { inboundPlaintextPolicy, isPgpMimeMessage } from '@doota/mail-core/inbound-policy';
 import { parseDeliveryReport, recordDeliveryReport } from '@doota/mail-core/delivery-report';
+import { resolveRecipient } from '@doota/mail-core/resolver';
+import { pgpAddress } from '@doota/mail-core/pgp-wire';
+import { diskRefusal, mailboxRefusal, type Storage } from '@doota/mail-core/storage-policy';
 
 const MAX_HOOK_BYTES = Math.ceil(MAX_INGRESS_BYTES * 1.4) + 256 * 1024;
 const json = (body: unknown) => Response.json(body, { headers: { 'cache-control': 'no-store' } });
@@ -19,12 +22,12 @@ const reply = (status: number, enhanced_status: string, message: string) => json
  * stores or logs it. Ordinary HTTP errors become temporary SMTP failures.
  */
 export async function handleStalwartContent(request: Request, options: {
-  db: DrizzleD1Database<typeof schema>; domain?: string; token?: string;
+  db: DrizzleD1Database<typeof schema>; domain?: string; token?: string; storage?: Storage; quota?: number;
 }): Promise<Response> {
   if (!options.token || !options.domain) return new Response('Content policy unavailable', { status: 503 });
   if (!ingressAuthorized(request, options.token)) return new Response('Unauthorized', { status: 401 });
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { Allow: 'POST' } });
-  let headers: [string, string][], body: string, sender: string | null, recipients: string[];
+  let headers: [string, string][], body: string, sender: string | null, recipients: string[], messageBytes = 0;
   try {
     const reader = request.body?.getReader();
     if (!reader) return new Response('Missing payload', { status: 400 });
@@ -47,13 +50,30 @@ export async function handleStalwartContent(request: Request, options: {
       return new Response('Invalid content hook payload', { status: 400 });
     }
     headers = message.headers; body = message.contents;
+    messageBytes = typeof message.size === 'number' ? message.size : body.length;
     const envelope = payload.envelope;
     sender = typeof envelope?.from?.address === 'string' ? envelope.from.address : null;
     recipients = Array.isArray(envelope?.to) ? envelope.to.map((item: { address?: unknown }) => item?.address).filter((item: unknown): item is string => typeof item === 'string').slice(0, 100) : [];
   } catch { return new Response('Invalid content hook payload', { status: 400 }); }
   try {
     const org = await options.db.query.organization.findFirst({ where: eq(schema.organization.domain, options.domain), columns: { metadata: true } });
-    if (inboundPlaintextPolicy(org?.metadata) === 'accept' || isPgpMimeMessage(headers, body)) return json({ action: 'accept' });
+    if (inboundPlaintextPolicy(org?.metadata) === 'accept' || isPgpMimeMessage(headers, body)) {
+      // Only now is the message worth storing: check room for it.
+      const full = diskRefusal(options.storage, messageBytes);
+      if (full) return reply(full.status, full.enhanced_status, full.message);
+      if (options.storage && options.quota) {
+        const boxes: string[] = [];
+        for (const address of recipients) {
+          let local: string; try { local = pgpAddress(address); } catch { continue; }
+          if (local.split('@')[1] !== options.domain) continue;
+          const found = await resolveRecipient(options.db, local);
+          if (found) boxes.push(found.mailboxId);
+        }
+        const over = mailboxRefusal(options.storage, [...new Set(boxes)], options.quota, messageBytes);
+        if (over) return reply(over.status, over.enhanced_status, over.message);
+      }
+      return json({ action: 'accept' });
+    }
     // A failure report for one of our own submissions, from the null sender:
     // record its status on the outbox, then discard it (never stored).
     if (sender === '') {

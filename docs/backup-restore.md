@@ -137,6 +137,32 @@ Les contrôles locaux ne prouvent pas la livraison Internet : après la mise à
 jour, lancer `doctor` (DNS, écouteur SMTP, certificats), puis envoyer et
 recevoir un vrai message.
 
+### Ce que la mise à jour vérifie et réutilise
+
+- Avant tout, la mémoire disponible : sous le minimum, rien ne commence. Sans
+  swap, la mémoire compressée zram est conseillée (aucune page sur disque) :
+  `sudo apt install zram-tools`, puis `ALGO=zstd` et `PERCENT=50` dans
+  `/etc/default/zramswap`.
+- L’installation jetable de contrôle envoie un vrai message OpenPGP d’Alice à
+  Bob pendant une panne du pont, tue Stalwart avec le message en file, relance,
+  attend la livraison et le déchiffre avec la clé de Bob (signature d’Alice
+  vérifiée). L’image applicative ainsi testée est réutilisée telle quelle :
+  elle n’est pas reconstruite pour l’installation réelle.
+- Après l’installation, tout conteneur resté sur une image plus ancienne que
+  son étiquette est recréé ; `doctor.mjs` le signale aussi (`images`).
+- En mode VPS, le paquet du VPS est régénéré. Avec `--vps-ssh HÔTE` (accès SSH
+  avec `sudo -n`), il est envoyé et installé : le VPS garde une copie des
+  anciens fichiers, refuse un pare-feu qui fermerait le port SSH utilisé, exige
+  une poignée de main WireGuard récente et remet l’ancien état sinon. Sans
+  accès depuis le serveur, depuis une machine qui l’a :
+  `node infra/server/vps-update.mjs --bundle ETAT/network/vps --ssh HÔTE`.
+
+### Copies hors site
+
+Chaque copie envoyée est suivie d’une rotation par SFTP : les
+`PGMAILCRYP_OFFSITE_KEEP` (14 par défaut) sauvegardes automatiques les plus
+récentes sont gardées ; les sauvegardes manuelles ne sont jamais supprimées.
+
 ### Images nécessaires à une restauration
 
 Chaque sauvegarde est accompagnée de `NOM.pgm.images.json` (identifiants

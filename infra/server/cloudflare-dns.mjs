@@ -26,7 +26,7 @@ export async function readCloudflareToken(path) {
 
 export function cloudflareClient(token, fetchImpl = fetch) {
   return async (path, body) => {
-    if (!/^\/zones\/[a-f0-9]{32}(?:\/dns_records(?:\/batch)?)?(?:\?[^#]*)?$/.test(path)) throw new Error('Cloudflare API path outside the selected DNS zone');
+    if (!/^\/zones(?:\?name=[a-z0-9.-]+|\/[a-f0-9]{32}(?:\/dns_records(?:\/batch)?)?(?:\?[^#]*)?)$/.test(path)) throw new Error('Cloudflare API path outside the selected DNS zone');
     let response;
     try { response = await fetchImpl(`https://api.cloudflare.com/client/v4${path}`, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); }
     catch { throw new Error(body ? 'Cloudflare write outcome is unknown; read the zone again before retrying' : 'Cloudflare DNS request failed'); }

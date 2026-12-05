@@ -15,7 +15,7 @@
   import SearchIcon from '@lucide/svelte/icons/search';
   import XIcon from '@lucide/svelte/icons/x';
   import PgpChat from './pgp-chat.svelte';
-  import { pgpInbox, pgpDrafts, pgpSent, pgpUnread, deletePgpDraft, deletePgpMessages, deletePgpSent, markPgpRead, movePgpMessages, retryPgpSend, mailboxPgpPublicKey } from '$lib/rpc/pgp.remote';
+  import { pgpInbox, pgpDrafts, pgpSent, pgpUnread, pgpMailboxUsage, deletePgpDraft, deletePgpMessages, deletePgpSent, markPgpRead, movePgpMessages, retryPgpSend, mailboxPgpPublicKey } from '$lib/rpc/pgp.remote';
   import { matchesSearch, searchTerms } from './pgp-chat';
   import { PGP_TRASH_DAYS } from '@doota/mail-core/pgp-folders';
   import { bytesBase64, decryptPgpDraft, type PgpCompose } from '$lib/client/pgp-compose';
@@ -49,6 +49,9 @@
   const drafts = $derived(pgpDrafts(mailboxId));
   const sent = $derived(pgpSent({ mailboxId, limit: sentLimit }));
   const unread = $derived(pgpUnread(mailboxId));
+  const usage = $derived(pgpMailboxUsage(mailboxId));
+  const mb = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} Mo`;
+  const nearlyFull = $derived(!!usage.current?.quota && usage.current.used / usage.current.quota >= 0.8);
   const moreInbox = $derived((inbox.current?.length ?? 0) >= inboxLimit);
   const moreSent = $derived((sent.current?.length ?? 0) >= sentLimit);
 
@@ -224,10 +227,13 @@
       </label>
     </div>
   {/if}
+  {#if nearlyFull && usage.current}
+    <p role="status" class="border-b bg-amber-500/10 px-4 py-2 text-xs">Boîte presque pleine : {mb(usage.current.used)} sur {mb(usage.current.quota)}. Au-delà, les nouveaux messages attendent chez l’expéditeur. Vide la corbeille ou supprime des messages.</p>
+  {/if}
   {#if stored === 'trash' && !chat}
     <div class="text-muted-foreground flex items-center gap-2 border-b px-4 py-2 text-xs">
       <span class="min-w-0 flex-1">Supprimés définitivement après {PGP_TRASH_DAYS} jours.</span>
-      {#if inbox.current?.length}<button type="button" class="text-destructive underline" disabled={busy} onclick={() => destroy('all')}>Vider la corbeille</button>{/if}
+      {#if inbox.current?.length}<button type="button" class="text-destructive underline" disabled={busy} onclick={async () => { await destroy('all'); void usage.refresh(); }}>Vider la corbeille</button>{/if}
     </div>
   {/if}
   {#if error}<p role="alert" class="border-b p-3 text-sm text-destructive">{error}</p>{/if}

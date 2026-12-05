@@ -22,6 +22,8 @@ const variables = {
   PGMAILCRYP_WEB_ACCESS: installation.webAccess?.mode ?? 'local',
   // Closed unless the installer recorded an explicit opening.
   PGMAILCRYP_REGISTRATION: installation.registration === 'open' ? 'open' : 'closed',
+  // Received mail per mailbox, in MiB; 0 means no limit. Set by the installer.
+  PGMAILCRYP_MAILBOX_QUOTA_MB: String(installation.mailboxQuotaMb ?? 2048),
 };
 // SvelteKit explicit env variables are initialized from process.env by adapter-node.
 for (const [key, value] of Object.entries({ ...secrets, ...variables })) process.env[key] = String(value);

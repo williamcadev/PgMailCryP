@@ -10,6 +10,12 @@
 import { readFile } from 'node:fs/promises';
 
 export const BUILD_MIN_MB = Number(process.env.PGMAILCRYP_BUILD_MIN_MB ?? 3000);
+/**
+ * zram keeps swapped pages compressed in RAM: nothing reaches an unencrypted
+ * disk, which matters because Stalwart holds incoming mail in memory before
+ * it is encrypted. A swap file is only safe on an encrypted disk.
+ */
+export const SWAP_ADVICE = 'sudo apt install zram-tools && echo -e "ALGO=zstd\\nPERCENT=50" | sudo tee /etc/default/zramswap && sudo systemctl restart zramswap';
 export const BUILD_FLOOR_MB = Number(process.env.PGMAILCRYP_BUILD_FLOOR_MB ?? 600);
 
 /** MemAvailable in MiB from /proc/meminfo text, or null. */
@@ -26,7 +32,7 @@ export async function availableMemory(read = () => readFile('/proc/meminfo', 'ut
 export async function requireMemory(min = BUILD_MIN_MB, read) {
   const available = await availableMemory(read);
   if (available !== null && available < min) {
-    throw new Error(`Only ${available} MiB of memory available, ${min} MiB needed to build safely; stop other services or add swap (PGMAILCRYP_BUILD_MIN_MB overrides)`);
+    throw new Error(`Only ${available} MiB of memory available, ${min} MiB needed to build safely. Stop other services, or add compressed memory: ${SWAP_ADVICE} (PGMAILCRYP_BUILD_MIN_MB overrides)`);
   }
   return available;
 }

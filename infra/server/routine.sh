@@ -73,6 +73,22 @@ offsite_scp() {
     -o UserKnownHostsFile="$KEYS/offsite_known_hosts" "$1" "$2/"
 }
 
+# Off-site rotation through SFTP (also works on SFTP-only accounts): keep the
+# newest PGMAILCRYP_OFFSITE_KEEP automatic backups there, never a manual one.
+offsite_sftp() {
+  sftp -q -b - -i "$KEYS/offsite_ed25519" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile="$KEYS/offsite_known_hosts" "$1"
+}
+offsite_rotate() {
+  local target=$1 keep=${PGMAILCRYP_OFFSITE_KEEP:-14} host dir listing old
+  host=${target%%:*} dir=${target#*:}
+  listing=$(printf 'ls -1t %s/auto-*.pgm\n' "$dir" | offsite_sftp "$host" 2>/dev/null | grep -E '(^|/)auto-[0-9]{8}-[0-9]{6}\.pgm$') || return 0
+  old=$(printf '%s\n' "$listing" | tail -n +"$((keep + 1))")
+  [ -n "$old" ] || return 0
+  printf '%s\n' "$old" | sed -E "s#^(.*/)?#rm $dir/#" | offsite_sftp "$host" >/dev/null || { log "off-site rotation failed"; return 1; }
+  log "off-site rotation: $(printf '%s\n' "$old" | grep -c .) old copy(ies) removed, $keep kept"
+}
+
 offsite() {
   local target_file=$KEYS/offsite-target key=$KEYS/offsite_ed25519
   [ -f "$target_file" ] || { log "no off-site copy configured"; return 0; }
@@ -84,6 +100,7 @@ offsite() {
   offsite_scp "$1" "$target" || return 1
   printf '{"at":"%s","file":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename "$1")" > "$BACKUPS/.last-offsite.json"
   log "off-site copy sent"
+  offsite_rotate "$target" || return 1
 }
 
 # Open the newest automatic backup and verify it, at most once a week.

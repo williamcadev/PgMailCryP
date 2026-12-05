@@ -267,6 +267,24 @@ infra/server/routine.sh status
   (`smtp-receive.mjs renew-certificate`) et, s’il est activé, dans l’annuaire de
   clés (`wkd.mjs renew-certificate`).
 
+### Installation guidée
+
+`node infra/local/wizard.mjs` pose les questions (dossier d’état, domaine,
+Tor ou VPN, transport SMTP avec test du port 25 sortant, inscriptions, quota),
+montre la mémoire et le disque disponibles, affiche la commande exacte de
+l’installateur et ne la lance qu’après « oui ». Il liste ensuite les étapes
+restantes : VPS, DNS, sauvegardes, clés Tor, diagnostic.
+
+### Disque plein et quotas
+
+Le courrier reçu est refusé TEMPORAIREMENT (452) dans la transaction SMTP quand
+le disque a moins de 1 Gio ou 3 % libres, ou quand une boîte dépasse son quota
+(`--mailbox-quota-mb`, 2048 Mio par défaut, 0 = illimité, gardé lors des mises
+à jour) : l’expéditeur réessaie pendant des jours, rien n’est accepté puis
+renvoyé. Les brouillons et envois sont refusés sur un disque presque plein. La
+boîte affiche son occupation à partir de 80 %. La corbeille se vide seule après
+30 jours.
+
 ### Diagnostic et alertes
 
 ```sh

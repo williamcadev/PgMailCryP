@@ -17,8 +17,11 @@ import { join, resolve, dirname, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
 import { diagnose } from './doctor.mjs';
+import { endToEnd } from './e2e-check.mjs';
 
 export const PREFLIGHT_DOMAIN = 'preflight.pgmailcryp.test';
+/** Tag holding the tested application image until the upgrade installs it. */
+export const PREFLIGHT_IMAGE = 'pgmailcryp-preflight:app';
 
 function run(command, args, { capture = false, cwd } = {}) {
   return new Promise((accept, reject) => {
@@ -76,7 +79,7 @@ export function pageProblems(headers, html = '') {
   return problems;
 }
 
-export async function preflight({ state, source = fileURLToPath(new URL('../..', import.meta.url)), port = 28787, work, keep = false }) {
+export async function preflight({ state, source = fileURLToPath(new URL('../..', import.meta.url)), port = 28787, work, keep = false, reuse = false, skipEndToEnd = false }) {
   state = resolve(state); source = resolve(source);
   const live = JSON.parse(await readFile(join(state, 'installation.json'), 'utf8'));
   if (port === live.port || port === live.port + 22) throw new Error('Choose a preflight port distinct from the installation');
@@ -105,7 +108,14 @@ export async function preflight({ state, source = fileURLToPath(new URL('../..',
     const digest = manifest.ok ? (await manifest.json()).digest : null;
     if (!digest) throw new Error('client code manifest missing');
     step('web page and client fingerprint', digest);
-    await run('docker', ['compose', '-f', join(target, 'compose.json'), 'exec', '-T', 'app', 'node', 'infra/local/seed-test.mjs'], { capture: true }).then(() => step('test accounts created'), (error) => step('test accounts skipped', error.message));
+    await run('docker', ['compose', '-f', join(target, 'compose.json'), 'exec', '-T', 'app', 'node', 'infra/local/seed-test.mjs'], { capture: true });
+    step('test accounts created');
+    // Real OpenPGP mail through Stalwart and the bridge, across an outage and
+    // a crash, decrypted with the recipient's key. Takes a few minutes.
+    if (!skipEndToEnd) {
+      const e2e = await endToEnd({ state: target, run, log: (line) => console.log(`preflight: ${line}`) });
+      step('outage, recovery and decryption', `${e2e.seconds} s after restart`);
+    }
 
     // 2. The new migrations on a copy of the real database, without network.
     const copy = join(root, 'migration');
@@ -114,7 +124,10 @@ export async function preflight({ state, source = fileURLToPath(new URL('../..',
     const script = "import('/app/apps/server/src/sqlite.mjs').then(({SqliteDatabase,migrate})=>{const d=new SqliteDatabase('/work/mail.sqlite');migrate(d,'/app/drizzle');const n=d.sqlite.prepare('SELECT count(*) n FROM pgmailcryp_migrations').get().n;if(d.sqlite.prepare('PRAGMA foreign_key_check').all().length)throw new Error('foreign keys');d.close();console.log('migrations '+n)})";
     const output = await run('docker', ['run', '--rm', '--network', 'none', '--mount', `type=bind,source=${copy},target=/work`, `${project}:local`, 'node', '-e', script], { capture: true });
     step('migrations on a copy of the live database', output.split('\n').pop());
-    return { ok: true, steps, digest };
+    // The upgrade reuses this tested image instead of building it a second time.
+    const appImage = (await run('docker', ['image', 'inspect', '-f', '{{.Id}}', `${project}:local`], { capture: true })).trim();
+    if (reuse) await run('docker', ['tag', appImage, PREFLIGHT_IMAGE], { capture: true });
+    return { ok: true, steps, digest, appImage };
   } finally {
     if (!keep) {
       if (project) {
@@ -132,8 +145,8 @@ const main = (() => { try { return import.meta.url === pathToFileURL(realpathSyn
 if (main) {
   const args = process.argv.slice(2);
   const flag = (name) => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };
-  if (!flag('--state')) { console.error('Usage: node NEW_SOURCE/infra/server/preflight.mjs --state STATE [--port 28787] [--work DIR] [--keep]'); process.exit(2); }
-  preflight({ state: flag('--state'), port: flag('--port') ? Number(flag('--port')) : undefined, work: flag('--work'), keep: args.includes('--keep') })
+  if (!flag('--state')) { console.error('Usage: node NEW_SOURCE/infra/server/preflight.mjs --state STATE [--port 28787] [--work DIR] [--keep] [--skip-e2e]'); process.exit(2); }
+  preflight({ state: flag('--state'), port: flag('--port') ? Number(flag('--port')) : undefined, work: flag('--work'), keep: args.includes('--keep'), skipEndToEnd: args.includes('--skip-e2e') })
     .then((result) => console.log(`preflight passed (client ${result.digest})`))
     .catch((error) => { console.error(`preflight FAILED: ${error.message}`); process.exitCode = 1; });
 }

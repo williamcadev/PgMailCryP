@@ -66,3 +66,22 @@ describe('Stalwart DATA hook', () => {
     expect(await (await handleStalwartContent(request(body(plain)), { db: broken as any, domain: 'example.test', token })).json()).toMatchObject({ response: { status: 451 } });
   });
 });
+
+describe('storage limits at DATA time', () => {
+  const storage = (free: number, used: number) => ({ free: () => ({ bytes: free, percent: free > 2 * 1024 ** 3 ? 50 : 1 }), mailboxBytes: () => used });
+  beforeEach(async () => {
+    await db.insert(schema.mailbox).values({ id: 'box', orgId: 'org', localPart: 'owner', address: 'owner@example.test', isPersonal: true });
+  });
+  const decideWith = async (options: Record<string, unknown>) => (await handleStalwartContent(request(body(pgpMime())), { db, domain: 'example.test', token, ...options })).json();
+  it('refuses temporarily on a full disk, so the sender retries', async () => {
+    expect(await decideWith({ storage: storage(100 * 1024 ** 2, 0) })).toEqual({ action: 'reject', response: { status: 452, enhanced_status: '4.3.1', message: 'Insufficient system storage, try again later' } });
+  });
+  it('refuses temporarily when the recipient mailbox is over its quota', async () => {
+    const quota = 10 * 1024 ** 2;
+    expect(await decideWith({ storage: storage(50 * 1024 ** 3, quota), quota })).toMatchObject({ action: 'reject', response: { status: 452, enhanced_status: '4.2.2' } });
+    expect(await decideWith({ storage: storage(50 * 1024 ** 3, 0), quota })).toEqual({ action: 'accept' });
+  });
+  it('a plaintext refusal stays permanent even when the disk is full', async () => {
+    expect((await (await handleStalwartContent(request(body(plain)), { db, domain: 'example.test', token, storage: storage(0, 0) })).json() as { response: { status: number } }).response.status).toBe(550);
+  });
+});

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { resolve, join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statfsSync } from 'node:fs';
 import { SqliteDatabase, migrate } from './sqlite.mjs';
 import { FileObjects } from './objects.mjs';
 import { SqliteKv } from './kv.mjs';
@@ -26,6 +26,16 @@ export function dropPasswordCredentials(database) {
   return n;
 }
 
+/** Free space where mail is stored, and bytes of received mail per mailbox. */
+export function storage(database, directory, stat = statfsSync) {
+  return {
+    free() { const s = stat(directory); return { bytes: s.bavail * s.bsize, percent: s.blocks ? (100 * s.bavail) / s.blocks : 100 }; },
+    mailboxBytes(mailboxId) {
+      return Number(database.sqlite.prepare('SELECT coalesce(sum(o.size), 0) AS n FROM pgp_inbox_message m JOIN pgmailcryp_objects o ON o.key = m.r2_key WHERE m.mailbox_id = ?').get(mailboxId).n);
+    },
+  };
+}
+
 export function createPlatform({ directory, migrations, secrets, variables = {}, emailSender = unconfiguredSender, bundled = false }) {
   process.umask(0o077);
   directory = resolve(directory); mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -40,6 +50,7 @@ export function createPlatform({ directory, migrations, secrets, variables = {},
   const env = { ...secrets, ...variables, DB: database, MAIL_RAW: objects, AUTH_KV: new SqliteKv(database), MAIL_QUEUE: inbound, MAIL_OUT_QUEUE: outbound, WEBHOOK_QUEUE: webhook,
     // Never fall through to the historical development mailer that logs bodies.
     EMAIL_SENDER: emailSender,
+    STORAGE: storage(database, directory),
   };
   return { database, objects, outbound, inbound, webhook, env, directory,
     requestPlatform() { return { env, ctx: { waitUntil(promise) { const task = Promise.resolve(promise).catch(() => {}).finally(() => pending.delete(task)); pending.add(task); }, passThroughOnException() {}, props: {} } }; },
