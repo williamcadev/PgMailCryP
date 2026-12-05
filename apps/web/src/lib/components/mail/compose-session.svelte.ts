@@ -108,10 +108,10 @@ export class ComposeSession {
 	constructor(options: ComposeSessionOptions) {
 		this.options = options;
 		this.title = options.resumeDraftId
-			? 'Draft'
+			? 'Brouillon'
 			: options.prefill?.kind === 'forward'
-				? 'Forward'
-				: 'New message';
+				? 'Transfert'
+				: 'Nouveau message';
 
 		// Swap the signature when the From mailbox changes (alias-only changes keep
 		// the same mailbox signature, so they no-op). untrack: this reads/writes
@@ -143,12 +143,12 @@ export class ComposeSession {
 	 *  explains itself instead of just greying out. */
 	get sendHint(): string {
 		return !this.mailboxId
-			? 'Choose a sender first'
+			? 'Choisis d’abord l’expéditeur'
 			: this.to.length + this.cc.length + this.bcc.length === 0
-				? 'Add at least one recipient'
+				? 'Ajoute au moins un destinataire'
 				: this.scheduleAt
-					? 'Schedule send'
-					: 'Send  (⌘↵)';
+					? 'Programmer l’envoi'
+					: 'Envoyer (⌘↵)';
 	}
 	/** The bar for "this is a draft": meaningful content only. Below it nothing
 	 *  is persisted (open+close must not mint empty draft rows). Prefilled

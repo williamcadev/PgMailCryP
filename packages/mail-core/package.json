@@ -60,6 +60,7 @@
     "./pgp": "./src/pgp.ts",
     "./ingress": "./src/ingress.ts",
     "./pgp-wire": "./src/pgp-wire.ts",
+    "./pgp-folders": "./src/pgp-folders.ts",
     "./pgp-outbound": "./src/pgp-outbound.ts",
     "./pgp-policy": "./src/pgp-policy.ts",
     "./send-scope": "./src/send-scope.ts",

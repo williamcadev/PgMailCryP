@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { command, getRequestEvent, query } from '$app/server';
 import { error } from '@sveltejs/kit';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import * as mail from '@doota/db/mail.schema';
 import { readRecipientKey } from '@doota/mail-core/pgp';
 import { resolveRecipient } from '@doota/mail-core/resolver';
 import { MAX_PGP_CIPHERTEXT_CHARS, validatePgpCiphertext } from '@doota/mail-core/pgp-wire';
 import { enqueuePgpSend } from '@doota/mail-core/pgp-outbound';
+import { deletePgpInboxMessages, PGP_FOLDERS, type PgpFolder } from '@doota/mail-core/pgp-folders';
 import { requirePersonalPgpMailbox } from '$lib/server/pgp';
 import { blockedRecipients, internalOnly } from '@doota/mail-core/send-scope';
 import { applyKeyChange, keyChangeChallenge, keyHistory } from '$lib/server/pgp-keys';
@@ -92,17 +93,56 @@ export const publishMailboxPgpKey = command(
 	},
 );
 
-/** Opaque message list. No sender, subject, snippet or attachment names on server. */
-export const pgpInbox = query(z.string().min(1), async (mailboxId) => {
+const PAGE = 50;
+const PageLimit = z.number().int().min(1).max(2000).default(PAGE);
+const Folder = z.enum(PGP_FOLDERS);
+
+/** Opaque message list. No sender, subject, snippet or attachment names on server.
+ * The page grows by `limit` ("load more"), so a refresh keeps what is shown. */
+export const pgpInbox = query(z.union([z.string().min(1), z.object({ mailboxId: z.string().min(1), folder: Folder.default('inbox'), limit: PageLimit })]), async (input) => {
+	const { mailboxId, folder, limit } = typeof input === 'string' ? { mailboxId: input, folder: 'inbox' as const, limit: PAGE } : input;
 	const db = await requireMailboxAccess(mailboxId);
 	return db.query.pgpInboxMessage.findMany({
-		where: eq(mail.pgpInboxMessage.mailboxId, mailboxId),
-		columns: { id: true, fingerprint: true, receivedAt: true },
+		where: and(eq(mail.pgpInboxMessage.mailboxId, mailboxId), eq(mail.pgpInboxMessage.folder, folder)),
+		columns: { id: true, fingerprint: true, receivedAt: true, readAt: true, folder: true },
 		orderBy: [desc(mail.pgpInboxMessage.receivedAt), desc(mail.pgpInboxMessage.id)],
-		limit: 50,
+		limit,
 	});
 });
 
+/** Unread received messages per folder: the only count the server can give. */
+export const pgpUnread = query(z.string().min(1), async (mailboxId) => {
+	const db = await requireMailboxAccess(mailboxId);
+	const rows = await db.select({ folder: mail.pgpInboxMessage.folder, count: sql<number>`count(*)` }).from(mail.pgpInboxMessage)
+		.where(and(eq(mail.pgpInboxMessage.mailboxId, mailboxId), isNull(mail.pgpInboxMessage.readAt))).groupBy(mail.pgpInboxMessage.folder);
+	return Object.fromEntries(PGP_FOLDERS.map((folder) => [folder, Number(rows.find((row) => row.folder === folder)?.count ?? 0)])) as Record<PgpFolder, number>;
+});
+
+const MessageIds = z.array(z.string().regex(/^[0-9a-f]{64}$/)).min(1).max(500);
+
+export const markPgpRead = command(z.object({ mailboxId: z.string().min(1), ids: MessageIds, read: z.boolean() }), async (input) => {
+	const db = await requireMailboxAccess(input.mailboxId);
+	await db.update(mail.pgpInboxMessage).set({ readAt: input.read ? new Date() : null })
+		.where(and(eq(mail.pgpInboxMessage.mailboxId, input.mailboxId), inArray(mail.pgpInboxMessage.id, input.ids)));
+	return { updated: true };
+});
+
+export const movePgpMessages = command(z.object({ mailboxId: z.string().min(1), ids: MessageIds, folder: Folder }), async (input) => {
+	const db = await requireMailboxAccess(input.mailboxId, true);
+	await db.update(mail.pgpInboxMessage).set({ folder: input.folder, movedAt: new Date() })
+		.where(and(eq(mail.pgpInboxMessage.mailboxId, input.mailboxId), inArray(mail.pgpInboxMessage.id, input.ids)));
+	return { moved: true };
+});
+
+/** Permanent: only from the trash, ciphertext blob included. */
+export const deletePgpMessages = command(z.object({ mailboxId: z.string().min(1), ids: MessageIds.optional(), emptyTrash: z.boolean().default(false) }), async (input) => {
+	const db = await requireMailboxAccess(input.mailboxId, true);
+	let ids = input.ids ?? [];
+	if (input.emptyTrash) ids = (await db.query.pgpInboxMessage.findMany({ where: and(eq(mail.pgpInboxMessage.mailboxId, input.mailboxId), eq(mail.pgpInboxMessage.folder, 'trash')), columns: { id: true } })).map((row) => row.id);
+	let deleted = 0;
+	for (let i = 0; i < ids.length; i += 500) deleted += await deletePgpInboxMessages(db, pgpStorage(), input.mailboxId, ids.slice(i, i + 500));
+	return { deleted };
+});
 
 const MailboxId = MailboxIdSchema();
 const Armor = z.string().min(1).max(MAX_PGP_CIPHERTEXT_CHARS);
@@ -184,10 +224,26 @@ export const sendPgpMessage = command(z.object({
 	}
 });
 
-export const pgpSent = query(MailboxId, async (mailboxId) => {
+export const pgpSent = query(z.union([MailboxId, z.object({ mailboxId: MailboxId, limit: PageLimit })]), async (input) => {
+	const { mailboxId, limit } = typeof input === 'string' ? { mailboxId: input, limit: PAGE } : input;
 	const db = await requireMailboxAccess(mailboxId);
-	const rows = await db.query.pgpOutboxMessage.findMany({ where: eq(mail.pgpOutboxMessage.mailboxId, mailboxId), columns: { id: true, createdAt: true }, orderBy: desc(mail.pgpOutboxMessage.createdAt), limit: 50 });
+	const rows = await db.query.pgpOutboxMessage.findMany({ where: eq(mail.pgpOutboxMessage.mailboxId, mailboxId), columns: { id: true, createdAt: true }, orderBy: [desc(mail.pgpOutboxMessage.createdAt), desc(mail.pgpOutboxMessage.id)], limit });
 	return Promise.all(rows.map(async (row) => ({ ...row, recipients: await db.query.pgpOutboxRecipient.findMany({ where: eq(mail.pgpOutboxRecipient.submissionId, row.id), columns: { address: true, status: true, errorCode: true, remoteStatus: true, attempts: true } }) })));
+});
+
+/** Deletes a sent copy once no recipient is still queued or sending. */
+export const deletePgpSent = command(z.object({ mailboxId: MailboxId, ids: z.array(ObjectId).min(1).max(500) }), async (input) => {
+	const db = await requireMailboxAccess(input.mailboxId, true);
+	const userId = getRequestEvent().locals.user!.id;
+	const active = await db.selectDistinct({ id: mail.pgpOutboxRecipient.submissionId }).from(mail.pgpOutboxRecipient)
+		.where(and(inArray(mail.pgpOutboxRecipient.submissionId, input.ids), inArray(mail.pgpOutboxRecipient.status, ['queued', 'sending'])));
+	if (active.length) error(409, 'Envoi encore en cours : attends la fin de la livraison avant de supprimer la copie.');
+	const removed = await db.delete(mail.pgpOutboxMessage)
+		.where(and(eq(mail.pgpOutboxMessage.mailboxId, input.mailboxId), eq(mail.pgpOutboxMessage.userId, userId), inArray(mail.pgpOutboxMessage.id, input.ids), notInArray(mail.pgpOutboxMessage.id, active.map((row) => row.id).concat(''))))
+		.returning({ r2Key: mail.pgpOutboxMessage.r2Key });
+	const env = pgpStorage();
+	for (const row of removed) await env.MAIL_RAW.delete(row.r2Key).catch(() => {});
+	return { deleted: removed.length };
 });
 
 export const retryPgpSend = command(z.object({ mailboxId: MailboxId, id: ObjectId, confirmPossibleDuplicate: z.boolean().default(false) }), async (input) => {

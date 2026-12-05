@@ -20,21 +20,24 @@
   import { sendEncrypted } from '$lib/client/pgp-session.svelte';
   import { deliveryLabel, type DeliveryState } from '$lib/shared/delivery-label';
   import { MAX_PGP_ATTACHMENT_BYTES } from '@doota/mail-core/pgp-wire';
+  import { contactHref, missingContact } from '$lib/client/pgp-missing-contact';
   import type { readPgpMime } from '$lib/client/pgp-inbox';
-  import { conversationsOf, splitQuoted, replySubject, firstLineSubject, subjectAdds, type ChatSource } from './pgp-chat';
+  import { conversationsOf, splitQuoted, replySubject, firstLineSubject, subjectAdds, matchesSearch, type ChatSource } from './pgp-chat';
 
   type Read = Awaited<ReturnType<typeof readPgpMime>>;
   type Recipient = DeliveryState & { address: string };
   let {
     mailboxId, address, displayName = null, key, inbox, sent, opened, onRefresh, selected = $bindable(null),
+    terms = [], more = false, onMore = () => {}, onRead = () => {},
   }: {
     mailboxId: string; address: string; displayName?: string | null;
     key: openpgp.PrivateKey | null | undefined;
-    inbox: { id: string; receivedAt: Date | string | number }[];
+    inbox: { id: string; receivedAt: Date | string | number; readAt?: Date | string | number | null }[];
     sent: { id: string; createdAt: Date | string | number; recipients: Recipient[] }[];
     opened: Record<string, Read>;
     onRefresh: () => Promise<void>;
     selected?: string | null;
+    terms?: string[]; more?: boolean; onMore?: () => void; onRead?: (ids: string[]) => void;
   } = $props();
 
   const userId = $derived(page.data.user?.id as string);
@@ -42,10 +45,12 @@
   const scope = $derived(pgpSendScope(mailboxId));
 
   const sources = $derived<ChatSource<Read, Recipient>[]>([
-    ...inbox.map((item) => ({ id: item.id, from: 'inbox' as const, at: new Date(item.receivedAt).getTime(), read: opened[`inbox:${item.id}`] })),
+    ...inbox.map((item) => ({ id: item.id, from: 'inbox' as const, at: new Date(item.receivedAt).getTime(), read: opened[`inbox:${item.id}`], unread: !item.readAt })),
     ...sent.map((item) => ({ id: item.id, from: 'sent' as const, at: new Date(item.createdAt).getTime(), read: opened[`sent:${item.id}`], recipients: item.recipients })),
   ]);
-  const conversations = $derived(conversationsOf(sources, address));
+  const all = $derived(conversationsOf(sources, address));
+  // Search over this tab's decrypted text: a conversation matches by name or any message.
+  const conversations = $derived(terms.length ? all.filter((c) => matchesSearch({ email: { subject: c.title, to: c.participants.map((a) => ({ address: a })) } }, terms) || c.messages.some((m) => matchesSearch(m.read, terms))) : all);
   // A new conversation: recipients typed (or picked from compared contacts),
   // then the same reply bar. It becomes a normal conversation once sent.
   const NEW = '__new__';
@@ -56,7 +61,12 @@
 
   const current = $derived(selected === NEW
     ? { key: NEW, title: 'Nouveau message', participants: parseRecipients(recipientsText), messages: [] as typeof conversations[number]['messages'], failed: false }
-    : conversations.find((c) => c.key === selected));
+    : all.find((c) => c.key === selected));
+  // Opening a conversation marks its received messages read.
+  $effect(() => {
+    const ids = current?.messages.filter((m) => m.from === 'inbox' && m.unread).map((m) => m.id) ?? [];
+    if (ids.length) onRead(ids);
+  });
 
   const day = (at: number) => new Date(at).toLocaleDateString('fr-CA', { weekday: 'long', day: 'numeric', month: 'long' });
   const time = (at: number) => new Date(at).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' });
@@ -147,14 +157,16 @@
         <button type="button" class="hover:bg-muted/60 flex w-full items-center gap-3 px-3 py-2.5 text-left {selected === conversation.key ? 'bg-muted' : ''}" onclick={() => open(conversation.key)}>
           <span class="bg-brand/15 text-brand grid size-11 shrink-0 place-items-center rounded-full text-sm font-semibold">{initials(conversation.title)}</span>
           <span class="min-w-0 flex-1">
-            <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate text-[15px] font-medium">{conversation.title}</span><span class="text-muted-foreground shrink-0 text-[11px]">{short(last.at)}</span></span>
+            <span class="flex items-baseline gap-2"><span class="min-w-0 flex-1 truncate text-[15px] {conversation.unread ? 'font-bold' : 'font-medium'}">{conversation.title}</span><span class="text-muted-foreground shrink-0 text-[11px]">{short(last.at)}</span></span>
             <span class="text-muted-foreground block truncate text-[13px]">{last.from === 'sent' ? 'Toi : ' : ''}{last.read ? splitQuoted(last.read.email.text ?? '').body.replace(/\s+/g, ' ') || (last.read.email.attachments.length ? '📎 Pièce jointe' : last.read.email.subject || '…') : 'Déchiffrement…'}</span>
           </span>
+          {#if conversation.unread}<span class="bg-brand text-brand-foreground grid min-w-5 shrink-0 place-items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums" title="Non lus">{conversation.unread}</span>{/if}
           {#if conversation.failed}<span class="bg-destructive size-2 shrink-0 rounded-full" title="Échec de livraison"></span>{/if}
         </button>
       {:else}
-        <p class="text-muted-foreground p-6 text-center text-sm">{!key ? 'Déverrouille ta clé pour voir tes conversations.' : waiting ? 'Déchiffrement…' : 'Aucune conversation. Écris ton premier message.'}</p>
+        <p class="text-muted-foreground p-6 text-center text-sm">{!key ? 'Déverrouille ta clé pour voir tes conversations.' : waiting ? 'Déchiffrement…' : terms.length ? 'Aucune conversation ne correspond.' : 'Aucune conversation. Écris ton premier message.'}</p>
       {/each}
+      {#if key && more}<div class="p-3 text-center"><Button variant="outline" size="sm" onclick={onMore}>Charger les messages plus anciens</Button></div>{/if}
       {#if key && waiting && conversations.length}<p class="text-muted-foreground p-3 text-center text-xs">Déchiffrement de {waiting} message{waiting > 1 ? 's' : ''}…</p>{/if}
     </div>
     {#if key}
@@ -247,7 +259,7 @@
       </div>
 
       <div class="bg-background shrink-0 border-t px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {#if error}<p role="alert" class="text-destructive px-2 pb-2 text-xs">{error}</p>{/if}
+        {#if error}<p role="alert" class="text-destructive px-2 pb-2 text-xs">{error}{#if missingContact(error)} <a class="font-medium underline" href={contactHref(mailboxId, missingContact(error)!)}>Comparer son empreinte dans Contacts</a>{/if}</p>{/if}
         {#if !key}
           <p class="text-muted-foreground px-2 pb-1 text-sm">Déverrouille ta clé pour répondre.</p>
         {:else}

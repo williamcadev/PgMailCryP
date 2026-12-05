@@ -4,16 +4,16 @@
 
 type Address = { address?: string | null; name?: string | null };
 export type ChatRead = {
-  email: { from?: Address | null; to?: Address[] | null; cc?: Address[] | null; subject?: string | null; text?: string | null; messageId?: string | null; references?: string | null };
+  email: { from?: Address | null; to?: Address[] | null; cc?: Address[] | null; subject?: string | null; text?: string | null; html?: string | null; messageId?: string | null; references?: string | null };
 };
 type Delivery = { address: string; status: string };
 export type ChatSource<R extends ChatRead = ChatRead, D extends Delivery = Delivery> = {
-  id: string; from: 'inbox' | 'sent'; at: number; read?: R;
+  id: string; from: 'inbox' | 'sent'; at: number; read?: R; unread?: boolean;
   recipients?: D[];
 };
 export type ChatMessage<R extends ChatRead = ChatRead, D extends Delivery = Delivery> = ChatSource<R, D> & { showSubject: boolean };
 export type Conversation<R extends ChatRead = ChatRead, D extends Delivery = Delivery> = {
-  key: string; title: string; participants: string[]; messages: ChatMessage<R, D>[]; failed: boolean;
+  key: string; title: string; participants: string[]; messages: ChatMessage<R, D>[]; failed: boolean; unread: number;
 };
 
 const clean = (value?: string | null) => (value ?? '').trim().toLowerCase();
@@ -62,6 +62,7 @@ export function conversationsOf<R extends ChatRead, D extends Delivery>(sources:
       key, participants, messages,
       title: participants.map((address) => names.get(address) ?? address).join(', '),
       failed: items.some((item) => item.recipients?.some((r) => r.status === 'failed' || r.status === 'uncertain')),
+      unread: items.filter((item) => item.unread).length,
     });
   }
   return conversations.sort((a, b) => b.messages[b.messages.length - 1].at - a.messages[a.messages.length - 1].at);
@@ -104,3 +105,17 @@ export function subjectAdds(subject: string | null | undefined, body: string): b
   if (!base || base === 'Message') return false;
   return !body.trim().toLowerCase().startsWith(base.toLowerCase());
 }
+
+/** Whether a decrypted message matches a search, on this device only. */
+export function matchesSearch(read: ChatRead | undefined, terms: string[]): boolean {
+  if (!terms.length) return true;
+  if (!read) return false;
+  const email = read.email;
+  const haystack = [
+    email.subject, email.text ?? email.html,
+    ...[email.from, ...(email.to ?? []), ...(email.cc ?? [])].flatMap((item) => [item?.name, item?.address]),
+  ].filter(Boolean).join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
+export const searchTerms = (query: string) => query.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/\s+/).filter(Boolean);

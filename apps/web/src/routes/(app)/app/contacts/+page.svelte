@@ -36,6 +36,13 @@
   const day = (value: Date | string | null) => value ? new Date(value).toLocaleDateString('fr-CA', { dateStyle: 'medium' }) : '';
 
   onMount(() => { if (userId) loadContacts(userId); });
+  // Arriving from a refused send: look up the named address once the mailbox is known.
+  let asked = false;
+  $effect(() => {
+    const wanted = page.url.searchParams.get('address');
+    if (asked || !wanted || !mailboxId) return;
+    asked = true; void lookup(wanted);
+  });
 
   async function unlock() {
     if (!deviceKey) return;

@@ -143,7 +143,7 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <Command.Dialog bind:open shouldFilter={false}>
-	<Command.Input placeholder="Search — from: to: has:attachment is:unread after:7d…" bind:value={q} />
+	<Command.Input placeholder="Rechercher — from: to: has:attachment is:unread after:7d…" bind:value={q} />
 	<Command.List bind:ref={listRef} ontouchstart={releaseKeyboardForListScroll}>
 		{#if q.trim().length < 2}
 			{#if recents.length}
@@ -160,11 +160,11 @@
 			<Command.Group heading="Actions">
 				<Command.Item onSelect={() => run(() => window.dispatchEvent(new CustomEvent('doota:compose')))}>
 					<PenLineIcon class="text-muted-foreground size-4" />
-					Compose message
+					Nouveau message
 				</Command.Item>
 				<Command.Item onSelect={() => run(() => window.dispatchEvent(new CustomEvent('doota:shortcuts')))}>
 					<KeyboardIcon class="text-muted-foreground size-4" />
-					Keyboard shortcuts
+					Raccourcis clavier
 					<Command.Shortcut class="font-mono">?</Command.Shortcut>
 				</Command.Item>
 			</Command.Group>
@@ -247,7 +247,7 @@
 				{/if}
 			{/await}
 		{:else if network.offline}
-			<Command.Empty>Search is unavailable offline. It works again when you reconnect.</Command.Empty>
+			<Command.Empty>Recherche indisponible hors ligne. Elle revient à la reconnexion.</Command.Empty>
 		{:else}
 			<!-- Debounce window: typed enough, query not fired yet. -->
 			<Command.Loading>{@render searchSkeleton()}</Command.Loading>

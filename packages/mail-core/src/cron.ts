@@ -2,6 +2,7 @@
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import * as schema from "@doota/db/schema";
 import { sweepPgpOutbox } from "./pgp-outbound";
+import { sweepPgpTrash } from "./pgp-folders";
 import { sweepDueSubmissions, type OutboundEnv } from "./outbound";
 import { sweepStaleDrafts } from "./drafts";
 import { sweepDueSnoozes } from "./snooze";
@@ -30,7 +31,7 @@ const DAILY_ODDS = 1 / 288;
 export async function runScheduledSweeps(
   db: Db,
   env: OutboundEnv,
-): Promise<{ dueEnqueued: number; snoozesWoken: number; webhooksRedriven: number; staleDraftsDeleted: number; notificationsPruned: number; pushSubsPruned: number; sendDataPurged: number; changeLogPruned: number; junkHidden: number; webhookDeliveriesPruned: number }> {
+): Promise<{ dueEnqueued: number; snoozesWoken: number; webhooksRedriven: number; staleDraftsDeleted: number; notificationsPruned: number; pushSubsPruned: number; sendDataPurged: number; changeLogPruned: number; junkHidden: number; webhookDeliveriesPruned: number; pgpTrashPurged: number }> {
   const dueEnqueued = await sweepDueSubmissions(db, env.MAIL_OUT_QUEUE) + await sweepPgpOutbox(db, env.MAIL_OUT_QUEUE);
   // User-facing timing (a snooze returning to the inbox) — runs every 5 min, not
   // daily-gated.
@@ -59,5 +60,7 @@ export async function runScheduledSweeps(
   // Webhook delivery-row retention (terminal rows past the window). Folds into
   // the daily GC — not a second cron.
   const webhookDeliveriesPruned = daily ? await pruneWebhookDeliveries(db) : 0;
-  return { dueEnqueued, snoozesWoken, webhooksRedriven, staleDraftsDeleted, notificationsPruned, pushSubsPruned, sendDataPurged, changeLogPruned, junkHidden, webhookDeliveriesPruned };
+  // Encrypted mail left in the trash past its retention: row and blob removed.
+  const pgpTrashPurged = daily ? await sweepPgpTrash(db, env) : 0;
+  return { dueEnqueued, snoozesWoken, webhooksRedriven, staleDraftsDeleted, notificationsPruned, pushSubsPruned, sendDataPurged, changeLogPruned, junkHidden, webhookDeliveriesPruned, pgpTrashPurged };
 }

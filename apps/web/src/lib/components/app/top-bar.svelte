@@ -30,18 +30,23 @@
 
 	<button
 		type="button"
-		onclick={() => (searchOpen = true)}
+		onclick={() => {
+			// An encrypted mailbox searches what this tab decrypted; the server cannot.
+			const local = document.querySelector<HTMLInputElement>('[data-pgp-search]');
+			if (local) local.focus();
+			else searchOpen = true;
+		}}
 		class="text-muted-foreground hover:border-ring/40 flex h-9 max-w-md flex-1 items-center gap-2 rounded-full border bg-card px-3.5 text-sm shadow-xs transition-colors hover:shadow-sm"
 	>
 		<SearchIcon class="size-4" />
-		<span class="flex-1 text-left">Search</span>
+		<span class="flex-1 text-left">Rechercher</span>
 		<Kbd class="hidden sm:inline-flex">⌘K</Kbd>
 	</button>
 
 	<div class="ml-auto flex items-center gap-2">
 		<NotificationPanel />
 		<!-- Sun/moon cross-rotate on theme flip; collapses under reduced motion. -->
-		<Button variant="ghost" size="icon" class="text-muted-foreground relative" title="Toggle theme" onclick={toggleMode}>
+		<Button variant="ghost" size="icon" class="text-muted-foreground relative" title="Changer de thème" onclick={toggleMode}>
 			<SunIcon class="size-4 scale-100 rotate-0 transition-transform duration-200 ease-out motion-reduce:transition-none dark:scale-0 dark:-rotate-90" />
 			<MoonIcon class="absolute size-4 scale-0 rotate-90 transition-transform duration-200 ease-out motion-reduce:transition-none dark:scale-100 dark:rotate-0" />
 			<span class="sr-only">Toggle theme</span>

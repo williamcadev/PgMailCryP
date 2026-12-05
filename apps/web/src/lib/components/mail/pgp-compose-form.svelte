@@ -12,6 +12,7 @@
   import { loadDeviceKey, loadPgpContacts, saveLocalPgpDraft, type LocalPgpDraft } from '$lib/client/pgp-local';
   import { pgpKeys, sendEncrypted, type PgpPrefill } from '$lib/client/pgp-session.svelte';
   import { MAX_PGP_ATTACHMENT_BYTES } from '@doota/mail-core/pgp-wire';
+  import { contactHref, missingContact } from '$lib/client/pgp-missing-contact';
 
   let { mailboxId, address, displayName, prefill, onSent }: { mailboxId: string; address: string; displayName?: string | null; prefill?: PgpPrefill; onSent?: () => void } = $props();
   const userId = $derived(page.data.user?.id as string);
@@ -97,7 +98,7 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-sm" data-pgp-compose>
-  {#if error}<p role="alert" class="rounded-md border border-destructive p-2">{error}</p>{/if}
+  {#if error}<p role="alert" class="rounded-md border border-destructive p-2">{error}{#if missingContact(error)} <a class="font-medium underline" href={contactHref(mailboxId, missingContact(error)!)}>Comparer son empreinte dans Contacts</a>{/if}</p>{/if}
   {#if published.loading}
     <p class="text-muted-foreground">Chargement de la clé…</p>
   {:else if !published.current || !deviceKey}
@@ -119,7 +120,7 @@
       <label class="grid gap-1 text-xs">Pièces jointes · 4 Mio au total<input class="w-full min-w-0" type="file" multiple onchange={addFiles} /></label>
       {#each attachments as part, i (i)}<div class="flex items-center gap-2 text-xs"><span class="truncate">{part.name}</span><button type="button" class="underline" onclick={() => { attachments = attachments.filter((_, index) => index !== i); changed(); }}>Retirer</button></div>{/each}
     </fieldset>
-    <p class="text-muted-foreground text-xs">Chaque destinataire doit avoir une clé dont tu as comparé l’empreinte (<a class="underline" href={setupHref}>clés des contacts</a>). Aucun envoi en clair n’est possible.</p>
+    <p class="text-muted-foreground text-xs">Chaque destinataire doit avoir une clé dont tu as comparé l’empreinte (<a class="underline" href={`/app/contacts?mailbox=${encodeURIComponent(mailboxId)}`}>Contacts</a>). Aucun envoi en clair n’est possible.</p>
     <div class="flex items-center gap-2">
       <Button disabled={busy || !toText.trim()} onclick={send}>{busy ? 'Chiffrement…' : pending ? 'Réessayer le même envoi' : 'Chiffrer et envoyer'}</Button>
       {#if status}<span role="status" class="text-muted-foreground text-xs">{status}</span>{/if}

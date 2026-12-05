@@ -103,12 +103,12 @@
 <AlertDialog.Root bind:open={session.confirmNoSubject}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Send without a subject?</AlertDialog.Title>
-			<AlertDialog.Description>This message has no subject line.</AlertDialog.Description>
+			<AlertDialog.Title>Envoyer sans objet ?</AlertDialog.Title>
+			<AlertDialog.Description>Ce message n’a pas d’objet.</AlertDialog.Description>
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel>Add subject</AlertDialog.Cancel>
-			<AlertDialog.Action onclick={() => session.send(true)}>Send anyway</AlertDialog.Action>
+			<AlertDialog.Cancel>Ajouter un objet</AlertDialog.Cancel>
+			<AlertDialog.Action onclick={() => session.send(true)}>Envoyer quand même</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>
 </AlertDialog.Root>
@@ -120,7 +120,7 @@
 		<button
 			type="button"
 			class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 grid size-10 shrink-0 place-items-center rounded-lg outline-none focus-visible:ring-2"
-			aria-label="Close (keeps draft)"
+			aria-label="Fermer (garde le brouillon)"
 			onclick={session.close}
 		>
 			<XIcon class="size-5" />
@@ -128,21 +128,23 @@
 		<div class="min-w-0 flex-1">
 			<p class="font-heading truncate text-sm font-semibold">{session.title}</p>
 			{#if session.uploading}
-				<p class="text-muted-foreground text-[11px]">Uploading…</p>
+				<p class="text-muted-foreground text-[11px]">Téléversement…</p>
 			{:else if session.saved && session.draftId}
 				<p class="text-muted-foreground inline-flex items-center gap-1 text-[11px]">
-					<CheckIcon class="text-ok size-3" /> Draft saved
+					<CheckIcon class="text-ok size-3" /> Brouillon enregistré
 				</p>
 			{:else if session.scheduleAt}
 				<p class="text-muted-foreground inline-flex items-center gap-1 text-[11px]">
-					<ClockIcon class="size-3" /> Scheduled
+					<ClockIcon class="size-3" /> Programmé
 				</p>
 			{/if}
 		</div>
+		<!-- The encrypted form carries its own single send button. -->
+		{#if !session.requiresPgp}
 		<button
 			type="button"
 			class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 grid size-10 shrink-0 place-items-center rounded-lg outline-none focus-visible:ring-2"
-			aria-label="Attach files"
+			aria-label="Joindre des fichiers"
 			onclick={() => fileInput?.click()}
 		>
 			<PaperclipIcon class="size-5" />
@@ -150,21 +152,21 @@
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger
 				class="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 grid size-10 shrink-0 place-items-center rounded-lg outline-none focus-visible:ring-2"
-				aria-label="More options"
+				aria-label="Plus d’options"
 			>
 				<EllipsisVerticalIcon class="size-5" />
 			</DropdownMenu.Trigger>
 			<DropdownMenu.Content align="end" class="w-56">
-				<DropdownMenu.Label class="text-muted-foreground text-xs">Send later</DropdownMenu.Label>
-				<DropdownMenu.Item onSelect={() => session.armSchedule(presetTomorrow())}>Tomorrow, 8:00 AM</DropdownMenu.Item>
-				<DropdownMenu.Item onSelect={() => session.armSchedule(presetMonday())}>Monday, 8:00 AM</DropdownMenu.Item>
-				<DropdownMenu.Item onSelect={() => (session.schedulePickerOpen = true)}>Pick date &amp; time…</DropdownMenu.Item>
+				<DropdownMenu.Label class="text-muted-foreground text-xs">Envoyer plus tard</DropdownMenu.Label>
+				<DropdownMenu.Item onSelect={() => session.armSchedule(presetTomorrow())}>Demain, 8 h</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => session.armSchedule(presetMonday())}>Lundi, 8 h</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => (session.schedulePickerOpen = true)}>Choisir la date et l’heure…</DropdownMenu.Item>
 				{#if session.scheduleAt}
-					<DropdownMenu.Item onSelect={session.clearSchedule}>Send now instead</DropdownMenu.Item>
+					<DropdownMenu.Item onSelect={session.clearSchedule}>Envoyer maintenant</DropdownMenu.Item>
 				{/if}
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item class="text-destructive" onSelect={() => void session.discard()}>
-					<Trash2Icon class="size-4" /> Discard draft
+					<Trash2Icon class="size-4" /> Supprimer le brouillon
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
@@ -181,8 +183,9 @@
 			{:else}
 				<SendIcon class="size-4" />
 			{/if}
-			{session.scheduleAt ? 'Schedule' : 'Send'}
+			{session.scheduleAt ? 'Programmer' : 'Envoyer'}
 		</Button>
+		{/if}
 	</div>
 
 	{#if session.requiresPgp}
@@ -194,18 +197,18 @@
 	     bottom like on any web form, and iOS reveals the caret natively. -->
 	<div class="flex flex-col gap-2 px-3 pt-3 pb-[max(env(safe-area-inset-bottom),1rem)]">
 		<div class="flex items-center gap-2">
-			<span class="text-muted-foreground w-10 shrink-0 text-xs">From</span>
+			<span class="text-muted-foreground w-10 shrink-0 text-xs">De</span>
 			<FromSelector identities={session.identities} bind:mailboxId={session.mailboxId} bind:aliasId={session.aliasId} />
 		</div>
 		<div class="flex items-start gap-2">
-			<span class="text-muted-foreground w-10 shrink-0 pt-2 text-xs">To</span>
+			<span class="text-muted-foreground w-10 shrink-0 pt-2 text-xs">À</span>
 			<div class="min-w-0 flex-1"><RecipientInput bind:value={session.to} onchange={session.scheduleSave} /></div>
 			<div class="flex shrink-0 items-center gap-1.5 pt-2 text-xs font-medium">
 				{#if !session.showCc}
 					<button type="button" class="text-muted-foreground hover:text-brand" onclick={() => (session.showCc = true)}>Cc</button>
 				{/if}
 				{#if !session.showBcc}
-					<button type="button" class="text-muted-foreground hover:text-brand" onclick={() => (session.showBcc = true)}>Bcc</button>
+					<button type="button" class="text-muted-foreground hover:text-brand" onclick={() => (session.showBcc = true)}>Cci</button>
 				{/if}
 			</div>
 		</div>
@@ -220,7 +223,7 @@
 		{/if}
 		{#if session.showBcc}
 			<div class="flex items-start gap-2">
-				<span class="text-muted-foreground w-10 shrink-0 pt-2 text-xs">Bcc</span>
+				<span class="text-muted-foreground w-10 shrink-0 pt-2 text-xs">Cci</span>
 				<div class="min-w-0 flex-1"><RecipientInput bind:value={session.bcc} onchange={session.scheduleSave} /></div>
 				<button type="button" class="text-muted-foreground hover:text-foreground shrink-0 pt-2" title="Remove Bcc" onclick={() => { session.showBcc = false; session.bcc = []; session.scheduleSave(); }}>
 					<XIcon class="size-3.5" />

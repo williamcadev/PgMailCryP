@@ -33,6 +33,7 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { myFolders, createFolder, updateFolder, deleteFolder } from '$lib/rpc/label.remote';
 	import { myMailboxes } from '$lib/rpc/mailbox.remote';
+	import { pgpUnread } from '$lib/rpc/pgp.remote';
 	import { pgpKeys } from '$lib/client/pgp-session.svelte';
 	import ContactRoundIcon from '@lucide/svelte/icons/contact-round';
 	import { goto } from '$app/navigation';
@@ -54,14 +55,14 @@
 	// The real folder set, matching the mail view's FOLDERS (drafts/scheduled are
 	// virtual client folders; the rest are thread placements).
 	const FOLDERS = [
-		{ id: 'inbox', name: 'Inbox', icon: InboxIcon },
-		{ id: 'snoozed', name: 'Snoozed', icon: AlarmClockIcon },
-		{ id: 'sent', name: 'Sent', icon: SendIcon },
-		{ id: 'drafts', name: 'Drafts', icon: FileTextIcon },
-		{ id: 'scheduled', name: 'Scheduled', icon: ClockIcon },
-		{ id: 'archived', name: 'Archive', icon: ArchiveIcon },
-		{ id: 'spam', name: 'Spam', icon: ShieldAlertIcon },
-		{ id: 'trash', name: 'Trash', icon: Trash2Icon }
+		{ id: 'inbox', name: 'Réception', icon: InboxIcon },
+		{ id: 'snoozed', name: 'En attente', icon: AlarmClockIcon },
+		{ id: 'sent', name: 'Envois', icon: SendIcon },
+		{ id: 'drafts', name: 'Brouillons', icon: FileTextIcon },
+		{ id: 'scheduled', name: 'Programmés', icon: ClockIcon },
+		{ id: 'archived', name: 'Archives', icon: ArchiveIcon },
+		{ id: 'spam', name: 'Indésirables', icon: ShieldAlertIcon },
+		{ id: 'trash', name: 'Corbeille', icon: Trash2Icon }
 	] as const;
 
 	// Active folder comes from the ?folder= param; inbox is the default view.
@@ -75,7 +76,10 @@
 	const personalBox = $derived(
 		(mailboxesQ.current ?? []).find((box) => box.isPersonal && (activeMailbox ? box.id === activeMailbox : page.url.pathname.startsWith('/pgmailcryp')))
 	);
-	const PGP_FOLDERS = ['inbox', 'drafts', 'sent'];
+	const PGP_FOLDERS = ['inbox', 'drafts', 'sent', 'archived', 'trash'];
+	// Encrypted mailboxes count unread received mail on the server (no content involved).
+	const pgpUnreadQ = $derived(personalBox ? pgpUnread(personalBox.id) : null);
+	const inboxUnread = $derived(personalBox ? (pgpUnreadQ?.current?.inbox ?? 0) : unread.count);
 	const visibleFolders = $derived(personalBox ? FOLDERS.filter((folder) => PGP_FOLDERS.includes(folder.id)) : FOLDERS);
 	const keyOpen = $derived(!!personalBox && !!pgpKeys.get(user.id, personalBox.id));
 	const keyHref = $derived(`/pgmailcryp${personalBox ? `?mailbox=${encodeURIComponent(personalBox.id)}` : ''}`);
@@ -126,7 +130,7 @@
 			newColor = null;
 			newParent = '';
 		} catch (e) {
-			toast.error(errorMessage(e, 'Could not create the folder.'));
+			toast.error(errorMessage(e, 'Création du dossier impossible.'));
 		} finally {
 			creatingFolder = false;
 		}
@@ -142,7 +146,7 @@
 			await updateFolder({ mailboxId: mb, labelId, ...patch });
 			await foldersQ?.refresh();
 		} catch (e) {
-			toast.error(errorMessage(e, 'Could not update the folder.'));
+			toast.error(errorMessage(e, 'Modification du dossier impossible.'));
 		}
 	}
 
@@ -179,7 +183,7 @@
 			// Viewing the folder we just deleted — fall back to the inbox.
 			if (activeLabel === target.id) void goto(folderHref('inbox'));
 		} catch (e) {
-			toast.error(errorMessage(e, 'Could not delete the folder.'));
+			toast.error(errorMessage(e, 'Suppression du dossier impossible.'));
 		} finally {
 			deleteBusy = false;
 		}
@@ -211,11 +215,11 @@
 <!-- New-folder trigger + form body, shared between the desktop popover and the
      mobile drawer. -->
 {#snippet newFolderTrigger(triggerProps: Record<string, unknown>)}
-	<Sidebar.MenuButton tooltipContent="New folder">
+	<Sidebar.MenuButton tooltipContent="Nouveau dossier">
 		{#snippet child({ props })}
 			<button type="button" {...mergeProps(props, triggerProps, { class: 'text-muted-foreground' })}>
 				<PlusIcon class="size-4" />
-				<span>New folder</span>
+				<span>Nouveau dossier</span>
 			</button>
 		{/snippet}
 	</Sidebar.MenuButton>
@@ -283,7 +287,7 @@
 		</div>
 		<Button
 			variant="brand"
-			title="Compose"
+			title="Nouveau message"
 			onclick={() => {
 				closeMobile();
 				onCompose();
@@ -291,13 +295,13 @@
 			class="mx-1 mt-1 justify-start gap-2 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0"
 		>
 			<PenLineIcon class="size-4" />
-			<span class="group-data-[collapsible=icon]:hidden">Compose</span>
+			<span class="group-data-[collapsible=icon]:hidden">Nouveau message</span>
 		</Button>
 	</Sidebar.Header>
 
 	<Sidebar.Content>
 		<Sidebar.Group>
-			<Sidebar.GroupLabel>Mail</Sidebar.GroupLabel>
+			<Sidebar.GroupLabel>Courriel</Sidebar.GroupLabel>
 			<Sidebar.GroupContent>
 				<Sidebar.Menu>
 					{#each visibleFolders as folder (folder.id)}
@@ -313,15 +317,15 @@
 									</a>
 								{/snippet}
 							</Sidebar.MenuButton>
-							{#if folder.id === 'inbox' && unread.count > 0}
+							{#if folder.id === 'inbox' && inboxUnread > 0}
 								<Sidebar.MenuBadge class="bg-brand/10 text-brand overflow-hidden rounded-full group-data-[collapsible=icon]:hidden">
 									<!-- Keyed pop-in: the count drops in from above when it changes. -->
-									{#key unread.count}
+									{#key inboxUnread}
 										<span
 											class="inline-block tabular-nums"
 											in:fly={{ y: -10, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220 }}
 										>
-											{unread.count > 99 ? '99+' : unread.count}
+											{inboxUnread > 99 ? '99+' : inboxUnread}
 										</span>
 									{/key}
 								</Sidebar.MenuBadge>
@@ -354,7 +358,7 @@
 
 		{#if activeMailbox && !personalBox}
 			<Sidebar.Group>
-				<Sidebar.GroupLabel>Folders</Sidebar.GroupLabel>
+				<Sidebar.GroupLabel>Dossiers</Sidebar.GroupLabel>
 				<Sidebar.GroupContent>
 					<Sidebar.Menu>
 						{#each folderTree as orgFolder (orgFolder.id)}
@@ -481,7 +485,7 @@
 									</Drawer.Trigger>
 									<Drawer.Content class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
 										<Drawer.Header class="p-0 pb-3 text-left">
-											<Drawer.Title class="text-sm font-medium">New folder</Drawer.Title>
+											<Drawer.Title class="text-sm font-medium">Nouveau dossier</Drawer.Title>
 										</Drawer.Header>
 										{@render newFolderBody()}
 									</Drawer.Content>
@@ -492,7 +496,7 @@
 										{#snippet child({ props: triggerProps })}{@render newFolderTrigger(triggerProps)}{/snippet}
 									</Popover.Trigger>
 									<Popover.Content class="w-64 p-3" side="right" align="start">
-										<p class="mb-2 text-xs font-medium">New folder</p>
+										<p class="mb-2 text-xs font-medium">Nouveau dossier</p>
 										{@render newFolderBody()}
 									</Popover.Content>
 								</Popover.Root>
@@ -502,9 +506,9 @@
 						     the move sheet's "always file mail from…" row, so without this a
 						     rule not tied to a badged folder would be unreachable. -->
 						<Sidebar.MenuItem>
-							<Sidebar.MenuButton tooltipContent="Rules" onclick={openRules}>
+							<Sidebar.MenuButton tooltipContent="Règles" onclick={openRules}>
 								<SparklesIcon class="size-4" />
-								<span>Rules</span>
+								<span>Règles</span>
 							</Sidebar.MenuButton>
 						</Sidebar.MenuItem>
 					</Sidebar.Menu>
@@ -520,11 +524,11 @@
 			{#if notifPerm.current === 'default'}
 				<Sidebar.MenuItem>
 					<Sidebar.MenuButton
-						tooltipContent="Enable notifications"
+						tooltipContent="Activer les notifications"
 						onclick={() => void enableOsNotifications()}
 					>
 						<BellIcon class="size-4" />
-						<span>Enable notifications</span>
+						<span>Activer les notifications</span>
 					</Sidebar.MenuButton>
 				</Sidebar.MenuItem>
 			{/if}
@@ -535,7 +539,7 @@
 			{#if !pwa.installed && (pwa.canInstall || pwa.hint)}
 				<Sidebar.MenuItem>
 					<Sidebar.MenuButton
-						tooltipContent="Install app"
+						tooltipContent="Installer l’application"
 						onclick={() =>
 							pwa.canInstall
 								? void installApp()
@@ -547,17 +551,17 @@
 									})}
 					>
 						<DownloadIcon class="size-4" />
-						<span>Install app</span>
+						<span>Installer l’application</span>
 					</Sidebar.MenuButton>
 				</Sidebar.MenuItem>
 			{/if}
 			{#if user.role === 'admin'}
 				<Sidebar.MenuItem>
-					<Sidebar.MenuButton tooltipContent="Templates">
+					<Sidebar.MenuButton tooltipContent="Modèles">
 						{#snippet child({ props })}
 							<a href={resolve('/templates')} {...mergeProps(props, { onclick: closeMobile })}>
 								<FileTextIcon class="size-4" />
-								<span>Templates</span>
+								<span>Modèles</span>
 							</a>
 						{/snippet}
 					</Sidebar.MenuButton>
@@ -577,7 +581,7 @@
 <Dialog.Root open={!!renameTarget} onOpenChange={(value) => { if (!value) renameTarget = null; }}>
 	<Dialog.Content class="max-w-xs">
 		<Dialog.Header>
-			<Dialog.Title class="text-sm">Rename folder</Dialog.Title>
+			<Dialog.Title class="text-sm">Renommer le dossier</Dialog.Title>
 		</Dialog.Header>
 		<Input
 			class="h-8 text-xs pointer-coarse:text-base"

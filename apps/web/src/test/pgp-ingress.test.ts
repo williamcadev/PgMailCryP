@@ -17,7 +17,8 @@ vi.mock('$app/server', async (importOriginal) => ({
   query: (_schema: unknown, fn: any) => (arg: unknown) => Object.assign(fn(arg), { refresh: async () => {} }),
 }));
 import { handleEmail, handleStalwartWebhook } from '@doota/mail-core/inbound-worker';
-import { publishMailboxPgpKey, mailboxPgpPublicKey, pgpInbox } from '$lib/rpc/pgp.remote';
+import { publishMailboxPgpKey, mailboxPgpPublicKey, pgpInbox, pgpUnread, markPgpRead, movePgpMessages, deletePgpMessages } from '$lib/rpc/pgp.remote';
+import { sweepPgpTrash } from '@doota/mail-core/pgp-folders';
 import { GET } from '../routes/api/pgp/[mailboxId]/[id]/+server';
 
 let pair: { privateKey: string; publicKey: string; revocationCertificate: string };
@@ -64,6 +65,7 @@ beforeEach(async () => {
     MAIL_RAW: {
       put: vi.fn(async (key: string, value: string) => { objects.set(key, value); }),
       get: vi.fn(async (key: string) => objects.has(key) ? { body: new Response(objects.get(key)).body } : null),
+      delete: vi.fn(async (key: string) => { objects.delete(key); }),
     },
     MAIL_QUEUE: { send: vi.fn() },
     // Deliberately no MAIL_DEK: sealed receipt must never need it.
@@ -218,5 +220,39 @@ describe('Stalwart bridge contract', () => {
     const req = request(payload());
     req.headers.set('content-length', String(20 * 1024 * 1024));
     expect((await handleStalwartWebhook(req, env)).status).toBe(413);
+  });
+});
+
+describe('received mail folders', () => {
+  it('pages, marks read, archives, trashes and deletes only from the trash', async () => {
+    await publish();
+    await handleStalwartWebhook(request(payload()), env);
+    setRequestEvent({ locals: { user: { id: 'owner' }, db: state.db }, platform: { env } });
+    const [row] = await pgpInbox({ mailboxId: 'personal', folder: 'inbox', limit: 50 });
+    expect(row.readAt).toBeNull();
+    expect((await pgpUnread('personal')).inbox).toBe(1);
+    await markPgpRead({ mailboxId: 'personal', ids: [row.id], read: true });
+    expect((await pgpUnread('personal')).inbox).toBe(0);
+    await movePgpMessages({ mailboxId: 'personal', ids: [row.id], folder: 'archive' });
+    expect(await pgpInbox('personal')).toHaveLength(0);
+    expect(await pgpInbox({ mailboxId: 'personal', folder: 'archive', limit: 50 })).toHaveLength(1);
+    // Not in the trash yet: a permanent delete does nothing.
+    expect((await deletePgpMessages({ mailboxId: 'personal', ids: [row.id], emptyTrash: false })).deleted).toBe(0);
+    await movePgpMessages({ mailboxId: 'personal', ids: [row.id], folder: 'trash' });
+    setRequestEvent({ locals: { user: { id: 'other' }, db: state.db }, platform: { env } });
+    await expect(movePgpMessages({ mailboxId: 'personal', ids: [row.id], folder: 'inbox' })).rejects.toMatchObject({ status: 403 });
+    setRequestEvent({ locals: { user: { id: 'owner' }, db: state.db }, platform: { env } });
+    expect((await deletePgpMessages({ mailboxId: 'personal', emptyTrash: true })).deleted).toBe(1);
+    expect(objects.size).toBe(0);
+    expect(await state.db.query.pgpInboxMessage.findMany()).toHaveLength(0);
+  });
+  it('purges the trash after its retention only', async () => {
+    await publish();
+    await handleStalwartWebhook(request(payload()), env);
+    await state.db.update(schema.pgpInboxMessage).set({ folder: 'trash', movedAt: new Date(Date.now() - 10 * 86_400_000) });
+    expect(await sweepPgpTrash(state.db, env)).toBe(0);
+    await state.db.update(schema.pgpInboxMessage).set({ movedAt: new Date(Date.now() - 31 * 86_400_000) });
+    expect(await sweepPgpTrash(state.db, env)).toBe(1);
+    expect(objects.size).toBe(0);
   });
 });

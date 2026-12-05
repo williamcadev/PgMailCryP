@@ -292,7 +292,7 @@
 
 				{#if minimized}
 					<button type="button" class="hover:bg-muted/50 flex w-full items-center gap-2 px-3 py-2 text-left" onclick={() => (minimized = false)}>
-						<span class="truncate text-sm font-medium">{session.subject || 'New message'}</span>
+						<span class="truncate text-sm font-medium">{session.subject || 'Nouveau message'}</span>
 						{#if session.recipientNames}
 							<span class="text-muted-foreground truncate text-xs">· {session.recipientNames}</span>
 						{/if}
@@ -398,15 +398,15 @@
 
 					<div class="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2">
 						<div class="flex items-center gap-1">
-							<Button variant="ghost" size="icon" class="size-8 text-muted-foreground hover:text-destructive" title="Discard draft" onclick={session.discard}>
+							<Button variant="ghost" size="icon" class="size-8 text-muted-foreground hover:text-destructive" title="Supprimer le brouillon" onclick={session.discard}>
 								<Trash2Icon class="size-4" />
 							</Button>
 							<SchedulePicker bind:value={session.scheduleAt} bind:open={session.schedulePickerOpen} />
 							{#if session.uploading}
-								<span class="text-muted-foreground text-xs">Uploading…</span>
+								<span class="text-muted-foreground text-xs">Téléversement…</span>
 							{:else if session.saved && session.draftId}
 								<span class="text-muted-foreground inline-flex items-center gap-1 text-xs">
-									<CheckIcon class="text-ok size-3.5" /> Draft saved
+									<CheckIcon class="text-ok size-3.5" /> Brouillon enregistré
 								</span>
 							{/if}
 						</div>
@@ -414,15 +414,15 @@
 						<div class="inline-flex">
 							<Button variant="brand" size="sm" class="gap-1.5 rounded-r-none" disabled={!session.canSend || session.phase === 'sending'} title={session.sendHint} onclick={() => session.send()}>
 								{#if session.phase === 'sending'}
-									<Spinner class="size-4" /> Sending…
+									<Spinner class="size-4" /> Envoi…
 								{:else}
-									<SendIcon class="size-4" /> {session.scheduleAt ? 'Schedule' : 'Send'}
+									<SendIcon class="size-4" /> {session.scheduleAt ? 'Programmer' : 'Envoyer'}
 								{/if}
 							</Button>
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger>
 									{#snippet child({ props })}
-										<Button {...props} variant="brand" size="sm" class="border-brand-foreground/25 rounded-l-none border-l px-1.5" disabled={!session.canSend || session.phase === 'sending'} title="Schedule send" aria-label="Schedule send">
+										<Button {...props} variant="brand" size="sm" class="border-brand-foreground/25 rounded-l-none border-l px-1.5" disabled={!session.canSend || session.phase === 'sending'} title="Programmer l’envoi" aria-label="Programmer l’envoi">
 											<ChevronDownIcon class="size-4" />
 										</Button>
 									{/snippet}

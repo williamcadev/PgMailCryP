@@ -2181,7 +2181,7 @@
 			{#if searchQ}
 				<SearchIcon class="text-muted-foreground size-4 shrink-0" />
 				<div class="min-w-0 flex-1">
-					<h2 class="font-heading text-[15px] leading-tight font-semibold tracking-tight">Search</h2>
+					<h2 class="font-heading text-[15px] leading-tight font-semibold tracking-tight">Recherche</h2>
 					<span class="text-muted-foreground mt-1 block truncate font-mono text-[11px] leading-none">{searchQ}</span>
 				</div>
 				<button
@@ -2479,10 +2479,10 @@
 							</div>
 						{/each}
 					{:else}
-						<EmptyState icon={FileTextIcon} title="No drafts" description="Messages you start and close are saved here.">
+						<EmptyState icon={FileTextIcon} title="Aucun brouillon" description="Les messages commencés puis fermés sont gardés ici.">
 							{#snippet action()}
 								<Button size="sm" class="gap-1.5" onclick={composeNew}>
-									<PencilIcon class="size-3.5" /> New message
+									<PencilIcon class="size-3.5" /> Nouveau message
 								</Button>
 							{/snippet}
 						</EmptyState>
@@ -2684,7 +2684,7 @@
 							<EmptyState icon={folder.icon} title={empty.title} description={empty.desc}>
 								{#snippet action()}
 									<Button size="sm" class="gap-1.5" onclick={composeNew}>
-										<PencilIcon class="size-3.5" /> Compose
+										<PencilIcon class="size-3.5" /> Nouveau message
 									</Button>
 								{/snippet}
 							</EmptyState>
@@ -2705,7 +2705,7 @@
 		{#if mailboxId}
 			<button
 				type="button"
-				aria-label="Compose"
+				aria-label="Nouveau message"
 				onclick={composeNew}
 				class="bg-brand text-brand-foreground focus-visible:ring-ring/50 @4xl:hidden absolute right-4 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-10 grid size-13 place-items-center rounded-full shadow-lg transition-transform outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-95"
 			>

@@ -154,9 +154,14 @@ export const pgpInboxMessage = sqliteTable("pgp_inbox_message", {
   r2Key: text("r2_key").notNull(),
   receivedAt: integer("received_at", { mode: "timestamp_ms" })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`).notNull(),
+  // Organisation only: the server never learns subjects or senders.
+  folder: text("folder", { enum: ["inbox", "archive", "trash"] }).notNull().default("inbox"),
+  readAt: integer("read_at", { mode: "timestamp_ms" }),
+  movedAt: integer("moved_at", { mode: "timestamp_ms" }),
 }, (t) => [
   uniqueIndex("pgp_inbox_mailbox_id_uidx").on(t.mailboxId, t.id),
   index("pgp_inbox_mailbox_received_idx").on(t.mailboxId, t.receivedAt),
+  index("pgp_inbox_mailbox_folder_idx").on(t.mailboxId, t.folder, t.receivedAt),
 ]);
 
 /** Client-encrypted drafts: even recipient lists and attachment names stay inside armor. */
