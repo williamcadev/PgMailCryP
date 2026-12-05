@@ -5,7 +5,6 @@
 	import { resolve } from '$app/paths';
 	import UserChip from '$lib/components/app/user-chip.svelte';
 	import Logo from '$lib/components/Logo.svelte';
-	import RolePreviewSwitcher from '$lib/components/app/role-preview-switcher.svelte';
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import EyeIcon from '@lucide/svelte/icons/eye';
@@ -67,9 +66,6 @@
 	</Sidebar.Content>
 
 	<Sidebar.Footer>
-		<div class="group-data-[collapsible=icon]:hidden">
-			<RolePreviewSwitcher />
-		</div>
 		{#if user.role === 'admin'}
 			<Sidebar.Menu>
 				<Sidebar.MenuItem>

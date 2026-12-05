@@ -71,8 +71,8 @@
     "drizzle-orm": "^0.45.2",
     "ical.js": "^2.2.1",
     "neosanitize": "^0.3.0",
-    "postal-mime": "^2.7.5",
-    "openpgp": "^6.3.3"
+    "openpgp": "^6.3.3",
+    "postal-mime": "^2.7.5"
   },
   "peerDependencies": {
     "@sveltejs/kit": "^2.69.2"
@@ -82,7 +82,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
-    "@sveltejs/kit": "^2.69.2",
+    "@sveltejs/kit": "^2.70.4",
     "@types/node": "catalog:",
     "typescript": "^5.9.3"
   }

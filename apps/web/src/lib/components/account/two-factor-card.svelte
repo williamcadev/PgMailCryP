@@ -131,6 +131,10 @@
 			toast.error(error.message ?? 'Could not start 2FA enrollment.');
 			return;
 		}
+		if (res.method !== 'totp') {
+			toast.error('Could not start 2FA enrollment.');
+			return;
+		}
 		totpUri = res.totpURI;
 		backupCodes = res.backupCodes;
 		codesSaved = false;

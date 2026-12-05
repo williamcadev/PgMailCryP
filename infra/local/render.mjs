@@ -65,7 +65,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
   ({ smtpTransport, smtpTunnel } = resolveSmtpTransport({ requested: smtpTransport, smtpTunnel, previous }));
   // Public-key directory (WKD): enabled by infra/server/wkd.mjs enable, which
   // first installs a certificate for openpgpkey.<domain>. Public keys only.
-  const wkd = previous?.wkd?.enabled ? { enabled: true, host: `openpgpkey.${domain}` } : undefined;
+  const wkd = previous?.wkd?.enabled ? { enabled: true, host: `openpgpkey.${domain}`, ...(previous.wkd.mtaSts ? { mtaSts: previous.wkd.mtaSts } : {}) } : undefined;
   if (wkd && smtpTransport.mode === 'local') throw new Error('The key directory needs a public address: direct or vps SMTP transport');
   if (wkd && smtpTunnel) smtpTunnel = { ...smtpTunnel, wkd: true };
   if (smtpTransport.mode === 'direct' && (runtime !== 'node' || (!mode && !tor))) throw new Error('Direct SMTP requires the native runtime and HTTPS or Tor web access');
@@ -172,7 +172,7 @@ export async function renderLocalInstall({ domain, output, port = 18787, runtime
       image: `${project}:local`, command: ['node', 'infra/server/wkd.mjs', 'serve'], user: `${uid}:${gid}`,
       network_mode: 'service:network', depends_on: ['network'], restart: 'unless-stopped', init: true,
       cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'], read_only: true, mem_limit: '96m', cpus: 0.25,
-      environment: { WKD_DOMAIN: domain, WKD_ROOT: '/wkd', WKD_TLS: '/tls' },
+      environment: { WKD_DOMAIN: domain, WKD_ROOT: '/wkd', WKD_TLS: '/tls', ...(wkd.mtaSts ? { WKD_MTA_STS: JSON.stringify({ mode: wkd.mtaSts.mode, mx: wkd.mtaSts.mx, maxAge: wkd.mtaSts.maxAge }) } : {}) },
       volumes: [`${join(directory, 'wkd')}:/wkd:ro`, `${join(directory, 'wkd-tls')}:/tls:ro`],
     };
   }

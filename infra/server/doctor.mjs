@@ -166,6 +166,16 @@ export async function diagnose(options = {}) {
       const { checkWkd } = await import('./wkd.mjs');
       const result = await checkWkd(installation.domain);
       add(result.ok ? ok('wkd', `https://${result.host} serves the key directory`) : fail('wkd', `https://${result.host}: ${result.error ?? result.status} (DNS A record, port 443, VPS bundle with wkd?)`));
+      if (installation.wkd.mtaSts) {
+        const { checkMtaSts } = await import('./wkd.mjs');
+        const sts = await checkMtaSts(installation.domain);
+        const record = (await txt(`_mta-sts.${installation.domain}`)).find((value) => value.startsWith('v=STSv1'));
+        const expected = installation.wkd.mtaSts;
+        add(!sts.ok ? fail('mta-sts', `https://${sts.host}: ${sts.error ?? sts.status ?? 'no policy'}`)
+          : sts.mode !== expected.mode ? warn('mta-sts', `policy says ${sts.mode}, installation says ${expected.mode}`)
+          : !record?.includes(`id=${expected.id}`) ? warn('mta-sts', `_mta-sts TXT is ${record ?? 'missing'}; expected id=${expected.id}`)
+          : ok('mta-sts', `${expected.mode}, id ${expected.id}`));
+      }
     }
   } else if (!profile) add(skip('dns', 'no Internet SMTP profile'));
   if (receive?.certificate) {

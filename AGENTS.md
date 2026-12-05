@@ -70,7 +70,11 @@ Preserve it when continuing implementation, installation, recovery or upgrades.
   only, read-only, from a separate container. It is not the webmail and not an
   HTTP proxy to the application. It is off unless the administrator enables it
   (`wkd.mjs enable`): that publishes a public-key-only port and DNS record,
-  never a webmail one. It is not enabled on this installation.
+  never a webmail one. The same listener may also serve the static MTA-STS
+  policy at mta-sts.<domain> (`wkd.mjs mta-sts`), nothing else. This
+  installation enables both (2026-12-04), MTA-STS in enforce mode. TLS-RPT is
+  not published: its reports arrive as plaintext mail, which is refused.
+  DMARC is p=quarantine without rua, for the same reason.
 - The browser code carries a published SHA-256 manifest
   (/pgmailcryp-client.json) and a strict CSP (own scripts, no eval). Present
   the fingerprint honestly: it detects tampering only when compared with an

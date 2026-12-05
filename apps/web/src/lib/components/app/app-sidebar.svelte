@@ -8,7 +8,6 @@
 	import { resolve } from '$app/paths';
 	import UserChip from './user-chip.svelte';
 	import Logo from '$lib/components/Logo.svelte';
-	import RolePreviewSwitcher from './role-preview-switcher.svelte';
 	import PenLineIcon from '@lucide/svelte/icons/pen-line';
 	import InboxIcon from '@lucide/svelte/icons/inbox';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
@@ -515,9 +514,6 @@
 		</Sidebar.Content>
 
 	<Sidebar.Footer>
-		<div class="group-data-[collapsible=icon]:hidden">
-			<RolePreviewSwitcher />
-		</div>
 		<Sidebar.Menu>
 			<!-- One-time affordance: permission prompts need a user gesture, so ask
 			     via a click. Disappears once granted or denied. -->

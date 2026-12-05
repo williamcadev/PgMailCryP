@@ -77,7 +77,7 @@ export async function createGenesisSuperadmin(input: {
     image: input.image,
     createdAt: new Date(),
     updatedAt: new Date(),
-  });
+  }, { method: "admin" });
   if (!createdUser) throw new Error("Genesis createUser returned no user.");
 
   const { error: linkError } = await tryCatch(
@@ -196,7 +196,7 @@ export async function completeBundledAccount(input: Parameters<typeof bundledCom
 async function createBundledAccount(db: Db, orgId: string, role: 'owner' | 'member', pending: Reservation, address: string, publicKeyArmored: string, fingerprint: string) {
   const { ctx } = await reqCtx();
   if (await db.query.user.findFirst({ where: eq(schema.user.email, address), columns: { id: true } })) error(409, 'Cet identifiant vient d’être pris. Recommence.');
-  const user = await ctx.internalAdapter.createUser({ email: address, name: pending.name, createdAt: new Date(), updatedAt: new Date() });
+  const user = await ctx.internalAdapter.createUser({ email: address, name: pending.name, createdAt: new Date(), updatedAt: new Date() }, { method: "openpgp-key" });
   if (!user) throw new Error('createUser returned no user');
   try {
     const mailboxId = crypto.randomUUID();

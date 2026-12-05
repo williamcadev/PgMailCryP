@@ -28,3 +28,25 @@ allowBuilds:
 overrides:
   '@cloudflare/workers-types': 4.20260615.1
   '@types/node': 22.20.1
+  # Security floors for transitive dependencies (pnpm audit, 2026-12-04).
+  'devalue@<5.9.3': ^5.9.3
+  'ws@>=8 <8.23.0': ^8.23.1
+  'prosemirror-view@<1.42.3': ^1.42.3
+  '@dicebear/initials@<9.4.3': ^9.4.3
+  'lodash@<4.18.1': ^4.18.1
+  'nanoid@>=3 <3.3.16': ^3.3.16
+  'postcss@<8.5.23': ^8.5.23
+  'source-map-js@<1.2.2': ^1.2.2
+  'browserslist@<4.28.7': ^4.28.7
+  'baseline-browser-mapping@<2.11.0': ^2.11.0
+  'js-yaml@>=4 <4.2.0': ^4.2.0
+  'basic-ftp@<5.2.2': ^5.2.2
+  'ip-address@>=10 <10.1.1': ^10.1.1
+  'uuid@>=11 <11.1.1': ^11.1.1
+  'undici@>=7 <7.29.0': ^7.29.0
+  '@babel/core@<7.29.6': ^7.29.6
+  'vitest@>=4 <4.1.11': ^4.1.11
+  '@vitest/mocker@>=4 <4.1.11': ^4.1.11
+  'sharp@>=0.35 <0.35.4': ^0.35.4
+  'happy-dom@<21.0.4': ^21.0.4
+  'prosemirror-transform@<1.12.7': ^1.12.7

@@ -45,6 +45,9 @@ export async function backup({ state, output, keyFile }) {
     for (const name of [...(torId ? ['tor'] : []), 'stalwart', 'bridge', 'app']) { stopped.push(name); await docker(state, ['stop', '-t', '40', name]); }
     await docker(state, ['cp', 'app:/runtime', join(stage, 'state')]);
     await rm(join(stage, 'state', '.maintenance-lock'), { recursive: true, force: true });
+    // The published key directory is derived from the database (the application
+    // rewrites it after start) and holds a symbolic link the archive refuses.
+    await rm(join(stage, 'state', 'wkd'), { recursive: true, force: true });
     await docker(state, ['cp', 'stalwart:/etc/stalwart', join(stage, 'stalwart-config')]);
     await docker(state, ['cp', 'stalwart:/var/lib/stalwart', join(stage, 'stalwart-data')]);
     const versions = JSON.parse(await readFile(new URL('../local/versions.json', import.meta.url), 'utf8'));

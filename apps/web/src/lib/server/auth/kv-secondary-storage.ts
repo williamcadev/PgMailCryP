@@ -1,32 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Cloudflare KV as Better Auth secondary storage — a fast, edge-local read cache
- * in front of the durable D1 store.
+ * KV as Better Auth secondary storage — a fast read cache in front of the
+ * durable database.
  *
- * D1 stays the source of truth: `session.storeSessionInDatabase` and
- * `verification.storeInDatabase` make Better Auth write sessions and verification
- * values to both stores. Reads hit KV first and fall back to D1 on a miss, so
- * this is a cache, never the authority. Revocation and single-use consumption
- * are enforced on D1 (consume deletes the KV copy), and KV's eventual consistency
- * (≤60s global propagation) only affects cache warmth, not correctness.
+ * The database stays the source of truth: `session.storeSessionInDatabase` and
+ * `verification.storeInDatabase` make Better Auth write sessions and
+ * verification values to both stores. Reads hit KV first and fall back to the
+ * database on a miss, so this is a cache, never the authority.
  *
- * Only get/set/delete are implemented. KV has no atomic increment or
- * get-and-delete, so the optional counter/consume ops are deliberately left off:
- * rate limiting stays on D1 (`rateLimit.storage: "database"`) where increments are
- * atomic, and the storeInDatabase consume path reads/deletes from D1 directly.
+ * Better Auth 1.7 requires atomic `getAndDelete` (single-use consumption) and
+ * `increment` (rate-limit counters). The native installation's SQLite KV
+ * provides both inside a transaction. Cloudflare KV has neither: emulating
+ * them with get-then-delete would let a single-use value be consumed twice, so
+ * a KV without them gets no secondary storage at all (database-only mode).
  */
 
 const KV_MIN_TTL_SECONDS = 60; // Cloudflare KV rejects a shorter expirationTtl.
 
+type AtomicKv = KVNamespace & {
+  getAndDelete(key: string): Promise<string | null>;
+  increment(key: string, ttl: number): Promise<number>;
+};
+
+function hasAtomicOps(kv: KVNamespace): kv is AtomicKv {
+  const candidate = kv as Partial<AtomicKv>;
+  return (
+    typeof candidate.getAndDelete === "function" &&
+    typeof candidate.increment === "function"
+  );
+}
+
 export function kvSecondaryStorage(kv: KVNamespace) {
+  if (!hasAtomicOps(kv)) return undefined;
   return {
     get: (key: string) => kv.get(key),
+    getAndDelete: (key: string) => kv.getAndDelete(key),
+    increment: (key: string, ttl: number) => kv.increment(key, ttl),
     set: async (key: string, value: string, ttl?: number) => {
       await kv.put(
         key,
         value,
-        // ttl is in seconds. Absent/zero → no expiry; otherwise floor at KV's 60s
-        // minimum so a short throttle window doesn't get rejected by the API.
+        // ttl is in seconds. Absent/zero → no expiry; otherwise floor at the
+        // 60s minimum so a short throttle window doesn't get rejected.
         ttl && ttl > 0
           ? { expirationTtl: Math.max(ttl, KV_MIN_TTL_SECONDS) }
           : undefined,

@@ -152,3 +152,18 @@ test('proxy trust is explicit, loopback-only and rejects ambiguous forwarded cha
   assert.equal(setClientAddress(req('192.0.2.99', '192.0.2.11'), true), '192.0.2.99');
   assert.equal(setClientAddress(req('127.0.0.1', '192.0.2.11, 192.0.2.12'), true), '127.0.0.1');
 });
+
+test('KV consumes single-use values and counts atomically for Better Auth', async () => fixture(async (db) => {
+  const kv = new SqliteKv(db);
+  await kv.put('challenge', 'once', { expirationTtl: 60 });
+  assert.equal(await kv.getAndDelete('challenge'), 'once');
+  assert.equal(await kv.getAndDelete('challenge'), null);
+  await kv.put('stale', 'old', { expiration: Math.floor(Date.now() / 1000) - 1 });
+  assert.equal(await kv.getAndDelete('stale'), null);
+  assert.deepEqual(await Promise.all([kv.increment('rate', 60), kv.increment('rate', 60), kv.increment('rate', 60)]), [1, 2, 3]);
+  const { expires } = db.sqlite.prepare('SELECT expires FROM pgmailcryp_kv WHERE key=?').get('rate');
+  assert.ok(expires > Date.now() && expires <= Date.now() + 60_000);
+  await kv.put('rate', '7', { expiration: Math.floor(Date.now() / 1000) - 1 });
+  assert.equal(await kv.increment('rate', 30), 1, 'an expired counter starts again');
+  await assert.rejects(kv.increment('rate', 0));
+}));

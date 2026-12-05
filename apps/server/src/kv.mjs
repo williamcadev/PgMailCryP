@@ -23,6 +23,26 @@ export class SqliteKv {
   }
   async get(key, options) { return (await this.getWithMetadata(key, options)).value; }
   async delete(key) { this.database.sqlite.prepare('DELETE FROM pgmailcryp_kv WHERE key=?').run(key); }
+  /** Atomically read a live value as text and remove it (single-use consumption). */
+  async getAndDelete(key) {
+    return this.database.transaction(() => {
+      const row = this.database.sqlite.prepare('SELECT value FROM pgmailcryp_kv WHERE key=? AND (expires IS NULL OR expires>?)').get(key, Date.now());
+      this.database.sqlite.prepare('DELETE FROM pgmailcryp_kv WHERE key=?').run(key);
+      return row ? Buffer.from(row.value).toString('utf8') : null;
+    });
+  }
+  /** Atomically increment a counter; a new or expired counter starts at 1 with `ttl` seconds, later increments keep its expiry. */
+  async increment(key, ttl) {
+    if (!Number.isFinite(ttl) || ttl <= 0) throw new Error('Invalid KV counter ttl');
+    return this.database.transaction(() => {
+      const now = Date.now();
+      const row = this.database.sqlite.prepare('SELECT value FROM pgmailcryp_kv WHERE key=? AND (expires IS NULL OR expires>?)').get(key, now);
+      const count = row ? (Number.parseInt(Buffer.from(row.value).toString('utf8'), 10) || 0) + 1 : 1;
+      if (row) this.database.sqlite.prepare('UPDATE pgmailcryp_kv SET value=? WHERE key=?').run(Buffer.from(String(count)), key);
+      else this.database.sqlite.prepare('INSERT INTO pgmailcryp_kv VALUES (?,?,?,NULL) ON CONFLICT(key) DO UPDATE SET value=excluded.value,expires=excluded.expires,metadata=NULL').run(key, Buffer.from('1'), now + ttl * 1000);
+      return count;
+    });
+  }
   async list({ prefix = '', limit = 1000, cursor } = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error('Invalid KV list limit');
     const after = cursor ? Buffer.from(cursor, 'base64url').toString('utf8') : '';

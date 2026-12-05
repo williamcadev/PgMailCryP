@@ -329,6 +329,30 @@ ajouter `"wkd": true` à `/etc/pgmailcryp/smtp-tunnel.json` sur le VPS et
 redémarrer `pgmailcryp-smtp-edge` : le VPS transmet alors aussi le port 443,
 uniquement vers l’annuaire. `wkd.mjs disable` le retire.
 
+### MTA-STS (TLS obligatoire à la réception)
+
+Le même écouteur peut servir la politique MTA-STS (RFC 8461) à
+`https://mta-sts.DOMAINE/.well-known/mta-sts.txt`. Elle dit aux serveurs
+d’envoi d’exiger TLS avec un certificat valide pour `smtp.DOMAINE`, au lieu de
+retomber sur du SMTP en clair si quelqu’un retire `STARTTLS` en chemin. Le
+fichier est public et statique ; rien d’autre n’est servi sous ce nom.
+
+```sh
+node infra/server/wkd.mjs mta-sts --state STATE --mode enforce   # ou testing ; none pour retirer
+node infra/local/install.mjs --domain DOMAINE --port PORT --state STATE
+```
+
+Publier ensuite `mta-sts.DOMAINE A IP_PUBLIQUE`, vérifier que la politique
+répond (`wkd.mjs check`), **puis** le TXT `_mta-sts.DOMAINE` que la commande
+affiche (`v=STSv1; id=…`). Chaque appel change l’`id`, ce qui fait relire la
+politique. En `enforce`, un certificat SMTP expiré bloque la réception : le
+renouvellement automatique (`routine.sh`) et `doctor` le surveillent. Pour
+revenir en arrière : `--mode none`, nouvel `id`, attendre `max_age`
+(1 jour par défaut), puis retirer les enregistrements.
+
+TLS-RPT n’est pas publié, et DMARC n’a pas de `rua` : ces rapports arrivent
+en courriel non chiffré, que l’installation refuse.
+
 ### Empreinte du code du webmail
 
 Le code qui ouvre les clés vient du serveur. Chaque construction publie la liste

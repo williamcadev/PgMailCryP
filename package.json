@@ -10,19 +10,11 @@
     "check": "pnpm -r --if-present check",
     "test": "pnpm --filter doota test && pnpm --filter @pgmailcryp/server build && pnpm --filter @pgmailcryp/server test && node --test infra/local/*.test.mjs infra/server/*.test.mjs",
     "leak": "pnpm --filter doota leak",
-    "deploy": "pnpm --filter doota deploy",
-    "deploy:mail-in": "pnpm --filter @doota/mail-in deploy",
-    "deploy:mail-jobs": "pnpm --filter @doota/mail-jobs deploy",
-    "deploy:workers": "pnpm run deploy:mail-in && pnpm run deploy:mail-jobs",
-    "deploy:all": "pnpm run deploy && pnpm run deploy:workers",
     "dev:mail-in": "pnpm --filter @doota/mail-in dev",
     "dev:mail-jobs": "pnpm --filter @doota/mail-jobs dev",
     "db:generate": "pnpm --filter doota db:generate",
     "db:migrate:local": "pnpm --filter doota db:migrate:local",
-    "db:migrate:remote": "pnpm --filter doota db:migrate:remote",
-    "infra:plan": "pnpm -C infra run plan",
-    "infra:deploy": "pnpm run build && pnpm -C infra run deploy",
-    "infra:deploy:staging": "pnpm run build && pnpm -C infra run deploy:staging"
+    "infra:plan": "pnpm -C infra run plan"
   },
   "packageManager": "pnpm@11.29.0"
 }

@@ -13,6 +13,7 @@ import { askSmtpTransport, ensureOriginKey, resolveSmtpTransport, smtpModes, vps
 import { applyReceipt, disableReceipt, planReceipt, readReceipt, receiptRuntime, saveReceipt } from '../server/smtp-receive.mjs';
 import { applySend, checkBeforeSend, dnsFile, readSend, saveSend, sendModes } from '../server/smtp-send.mjs';
 import { verifyOnion } from '../server/tor.mjs';
+import { guardMemory, requireMemory } from '../server/memory-guard.mjs';
 import { renderLocalInstall } from './render.mjs';
 import { bootstrapStalwart, configureStalwart, stalwartClient } from './stalwart-config.mjs';
 
@@ -116,11 +117,16 @@ if (receipt) await saveReceipt(state, receipt);
 else if (receiveFlag === 'off') await disableReceipt(state);
 if (sendFlag) await saveSend(state, sendFlag);
 const base = ['compose', '-f', join(state, 'compose.json')];
-async function docker(args, extra = []) {
+async function docker(args, extra = [], { guard = false } = {}) {
   await new Promise((accept, reject) => {
     const child = spawn('docker', [...base, ...extra, ...args], { stdio: 'inherit' });
-    child.once('error', reject);
-    child.once('exit', (code) => code === 0 ? accept() : reject(new Error(`Docker command failed (${code}); existing data retained in ${state}`)));
+    const watch = guard ? guardMemory(child) : null;
+    child.once('error', (error) => { watch?.stop(); reject(error); });
+    child.once('exit', (code) => {
+      watch?.stop();
+      if (code === 0) accept();
+      else reject(new Error(`Docker command failed (${code})${watch?.reason() ? `, ${watch.reason()}` : ''}; existing data retained in ${state}`));
+    });
   });
 }
 async function dockerHealth() {
@@ -142,7 +148,14 @@ const credentialFile = join(state, 'stalwart-admin.json');
 let initialized = false;
 try { await access(credentialFile); initialized = true; } catch { /* first install */ }
 console.log(`Preparing isolated PgMailCryP + Stalwart for ${installation.domain}; no DNS changes.`);
-if (!flags.includes('--skip-build')) await docker(['build', 'app', ...(installation.smtpTunnel ? ['tunnel'] : []), ...(tor ? ['tor'] : [])]);
+// One image at a time, under the memory guard: parallel builds next to the
+// running services can exhaust a host without swap.
+if (!flags.includes('--skip-build')) {
+  for (const service of ['app', ...(installation.smtpTunnel ? ['tunnel'] : []), ...(tor ? ['tor'] : [])]) {
+    await requireMemory();
+    await docker(['build', service], [], { guard: true });
+  }
+}
 // Every namespace-sharing container must be recreated with the anchor; do not
 // leave a dependent process attached to the old network namespace.
 // --remove-orphans also stops a tunnel sidecar absent from the new transport;
@@ -158,7 +171,9 @@ if (!initialized) {
   const recoveryPath = join(state, 'bootstrap-recovery.env');
   let password;
   try { password = (await readFile(recoveryPath, 'utf8')).trim().split('admin:')[1]; }
-  catch { password = randomBytes(32).toString('base64url'); await writeFile(recoveryPath, `STALWART_RECOVERY_ADMIN=admin:${password}\n`, { mode: 0o600 }); }
+  // Hex: Stalwart 1.2.3 rejects a recovery password starting with "_",
+  // which base64url drew about once in 64 installs.
+  catch { password = randomBytes(32).toString('hex'); await writeFile(recoveryPath, `STALWART_RECOVERY_ADMIN=admin:${password}\n`, { mode: 0o600 }); }
   if (!password) throw new Error('Invalid private bootstrap recovery file');
   const override = join(state, 'bootstrap-compose.json');
   await writeFile(override, JSON.stringify({ services: { stalwart: { env_file: [recoveryPath] } } }), { mode: 0o600 });

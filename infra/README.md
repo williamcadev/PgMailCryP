@@ -1,5 +1,10 @@
 # Deploying Doota
 
+> **Legacy.** PgMailCryP installs on its own server (`infra/local/install.mjs`,
+> see `docs/native-server.md`). The Cloudflare deploy commands below
+> (`pnpm infra:deploy`, the `deploy*` package scripts and the GitHub deploy
+> workflow) were removed on 2026-12-04; this stack is kept for reference only.
+
 This folder is the deployment tooling for the whole project. It describes the
 three Workers Doota runs on and everything they need — databases, queues,
 storage, secrets — as one [Alchemy](https://alchemy.run) stack, so you can go
